@@ -10,7 +10,7 @@
 class Hanime1Source extends ComicSource {
     name = "Hanime1.me"
     key = "hanime1"
-    version = "2.4.0"
+    version = "2.4.1"
     minAppVersion = "2.0.0"
     url = ""
     mediaType = "video"
@@ -639,9 +639,10 @@ class Hanime1Source extends ComicSource {
         },
 
         /**
-         * 加载评论
-         * 接口：/loadComment?id={视频id}&type=video&content=comment-tablink
-         * 返回 JSON：{ comments: "<html>" }
+         * 加载评论 / 回复
+         * 主评论：/loadComment?id={视频id}&type=video&content=comment-tablink
+         * 回复：  /loadReplies?id={评论id}
+         * 返回 JSON：{ comments: "<html>" } 或 { replies: "<html>", comment_id }
          */
         loadComments: async (comicId, subId, page, replyTo) => {
             let vid = (comicId + "")
@@ -649,21 +650,45 @@ class Hanime1Source extends ComicSource {
             if (m) vid = m[1]
             else vid = vid.replace(/\D/g, "") || comicId
 
-            let url = this.baseUrl + "/loadComment?id=" + encodeURIComponent(vid)
-                + "&type=video&content=comment-tablink"
-            let res = await Network.get(url, this.headers)
-            if (res.status !== 200) {
-                return { comments: [], maxPage: 1 }
+            let html = ""
+            let isReply = !!replyTo
+
+            if (isReply) {
+                // 查看某条评论的回复
+                let url = this.baseUrl + "/loadReplies?id=" + encodeURIComponent(replyTo)
+                let res = await Network.get(url, this.headers)
+                if (res.status !== 200) return { comments: [], maxPage: 1 }
+                try {
+                    let data = JSON.parse(res.body)
+                    html = data.replies || ""
+                } catch (e) {
+                    html = res.body || ""
+                }
+            } else {
+                // 主评论列表
+                let url = this.baseUrl + "/loadComment?id=" + encodeURIComponent(vid)
+                    + "&type=video&content=comment-tablink"
+                let res = await Network.get(url, this.headers)
+                if (res.status !== 200) return { comments: [], maxPage: 1 }
+                try {
+                    let data = JSON.parse(res.body)
+                    html = data.comments || ""
+                } catch (e) {
+                    html = res.body || ""
+                }
             }
 
-            let html = ""
-            try {
-                let data = JSON.parse(res.body)
-                html = data.comments || ""
-            } catch (e) {
-                html = res.body || ""
-            }
             if (!html) return { comments: [], maxPage: 1 }
+
+            // 提取每条评论的回复数（仅主评论列表有 "X 則回覆"）
+            let replyCounts = {}
+            if (!isReply) {
+                let reCount = /data-commentid="(\d+)"[\s\S]*?(\d+)\s*則回覆/g
+                let cm
+                while ((cm = reCount.exec(html)) !== null) {
+                    replyCounts[cm[1]] = parseInt(cm[2]) || 0
+                }
+            }
 
             let comments = []
             // 匹配：头像、用户名、时间、内容、评论id
@@ -678,13 +703,16 @@ class Hanime1Source extends ComicSource {
                 let id = mm[5]
                 if (!content || seen[id]) continue
                 seen[id] = true
+                // 回复本身不再给回复数；主评论只在有回复时才给数字
+                // 无回复时 replyCount=null，避免点进去看到整页评论
+                let rc = isReply ? null : (replyCounts[id] || 0)
                 comments.push({
                     userName: user || "匿名",
                     avatar: avatar || undefined,
                     content: content,
                     time: time,
                     id: id,
-                    replyCount: 0,
+                    replyCount: (rc && rc > 0) ? rc : null,
                 })
             }
 
