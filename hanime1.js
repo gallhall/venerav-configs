@@ -10,9 +10,9 @@
 class Hanime1Source extends ComicSource {
     name = "Hanime1.me"
     key = "hanime1"
-    version = "2.4.1"
+    version = "2.4.2"
     minAppVersion = "2.0.0"
-    url = ""
+    url = "https://cdn.jsdelivr.net/gh/gallhall/venerav-configs@main/hanime1.js"
     mediaType = "video"
 
     baseUrl = "https://hanime1.me"
