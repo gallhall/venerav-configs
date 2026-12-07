@@ -18,7 +18,7 @@ https://cdn.jsdelivr.net/gh/gallhall/venerav-configs@main/index.json
 
 | Source | File | Notes |
 |---|---|---|
-| Pixiv | `pixiv_token.js` | Fill in `refresh_token`, `clientId`, `clientSecret` and `hashSalt` in the source settings. They can be obtained with [pixivpy](https://github.com/upbit/pixivpy) |
+| Pixiv | `pixiv_token.js` | Use the account and credentials manager in the source settings to configure Pixiv. See [PixivPy (PixivPy3)](https://github.com/upbit/pixivpy) for the Python client and refresh-token instructions. |
 | Hanime1.me | `hanime1.js` | Video source, needs venera-v 2.0.0 or later |
 | Hanime1 H漫画 | `hanime1_comics.js` | |
 
