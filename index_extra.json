@@ -3,7 +3,7 @@
         "name": "Pixiv",
         "fileName": "pixiv_token.js",
         "key": "pixiv_token",
-        "version": "0.3.35",
+        "version": "0.3.54",
         "description": "需要在源设置里填写 refresh_token、clientId、clientSecret、hashSalt"
     },
     {
