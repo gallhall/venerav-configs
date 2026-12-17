@@ -10,7 +10,7 @@
 class Hanime1Source extends ComicSource {
     name = "Hanime1.me"
     key = "hanime1"
-    version = "2.4.2"
+    version = "2.4.3"
     minAppVersion = "2.0.0"
     url = "https://cdn.jsdelivr.net/gh/gallhall/venerav-configs@main/hanime1.js"
     mediaType = "video"
@@ -520,6 +520,105 @@ class Hanime1Source extends ComicSource {
         ],
     }
 
+    // 每个源独立安装。只遍历评论正文，不把头像、按钮或第三方 HTML 带入正文。
+    commentBody(element) {
+        let content = ""
+        const emotes = {}
+        let number = 0
+        const visit = (parent) => {
+            const children = parent.children
+            let index = 0
+            for (const node of parent.nodes) {
+                if (node.type === "text") {
+                    content += node.text.replace(/\u00a0/g, " ").replace(/</g, "＜")
+                    continue
+                }
+                if (node.type !== "element") continue
+                const child = children[index++]
+                const tag = child.localName
+                if (tag === "br") {
+                    content += "\n"
+                } else if (tag === "img") {
+                    const attr = child.attributes
+                    const label = (attr.alt || attr.title || "").trim().replace(/[<>\r\n]/g, "")
+                    const src = (attr["data-src"] || attr["data-original"] || attr.src || "").trim()
+                    const url = this.absUrl(src) || (/^[\w.-]+\//.test(src) ? this.baseUrl + "/" + src : "")
+                    if (!url || /["<>\s]/.test(url)) {
+                        content += label || "[表情]"
+                        continue
+                    }
+                    const width = parseInt(attr.width || (attr.style || "").match(/(?:^|;)\s*width:\s*(\d+)px/i)?.[1], 10)
+                    if (/(?:emoji|emot(?:e|icon)|smil(?:e|i)|sticker|表情)/i.test([attr.class, url, label].join(" ")) ||
+                        (width > 0 && width <= 64) ||
+                        /^\[.+\]$/.test(label)) {
+                        let code = /^\[.+\]$/.test(label) ? label : "[" + (label || "表情") + "]"
+                        if (code.length > 60 || (emotes[code] && emotes[code].url !== url)) {
+                            code = "[表情" + (++number) + "]"
+                        }
+                        emotes[code] = { url, size: /sticker/i.test(url + attr.class) ? 44 : 22 }
+                        content += code
+                    } else {
+                        content += '<img src="' + url + '">'
+                    }
+                } else if (!["script", "style", "noscript"].includes(tag)) {
+                    visit(child)
+                }
+            }
+        }
+        visit(element)
+        return { content: content.trim(), emotes }
+    }
+
+    async loadDiscussion(id, page, replyTo) {
+        const type = "video"
+        const url = replyTo
+            ? "/loadReplies?id=" + encodeURIComponent(replyTo)
+            : "/loadComment?id=" + encodeURIComponent(id) + "&type=" + type + "&content=comment-tablink"
+        const res = await Network.get(this.baseUrl + url, this.headers)
+        if (res.status !== 200) throw "评论加载失败: " + res.status
+        const data = /^\s*</.test(res.body) ? null : JSON.parse(res.body)
+        const html = data ? (replyTo ? data.replies : data.comments) : res.body
+        if (!html) return { comments: [], maxPage: 1 }
+        const doc = new HtmlDocument(html)
+        try {
+            const sentinel = doc.querySelector("#comment-scroll-sentinel")
+            const target = this.attr(sentinel, "data-foreign-id")
+            const kind = this.attr(sentinel, "data-type")
+            if (!replyTo && ((kind && kind !== type) || (target && target !== String(id)))) {
+                return { comments: [], maxPage: 1 }
+            }
+            const comments = []
+            const seen = new Set()
+            for (const row of doc.querySelectorAll(".report-btn-wrapper")) {
+                const fields = row.querySelectorAll(".comment-index-text")
+                const report = row.querySelector("[data-reportable-id]")
+                const commentId = this.attr(report, "data-reportable-id")
+                if (fields.length < 2 || !/^\d+$/.test(commentId) || seen.has(commentId)) continue
+                const body = this.commentBody(fields[1])
+                if (!body.content) continue
+                seen.add(commentId)
+                const time = this.text(fields[0].querySelector("span"))
+                const author = this.text(fields[0])
+                const group = replyTo ? row : row.parent
+                const avatar = this.absUrl(this.attr(group.querySelector("img.img-circle"), "src"))
+                const count = replyTo ? null : group.querySelector('[data-commentid="' + commentId + '"]')
+                const match = this.text(count).match(/(\d+)\s*(?:則|条|條)?\s*(?:回覆|回复)/)
+                comments.push({
+                    userName: (time && author.endsWith(time) ? author.slice(0, -time.length) : author).trim() || "匿名",
+                    avatar: avatar || undefined,
+                    ...body,
+                    time,
+                    id: commentId,
+                    replyCount: match ? Number(match[1]) || null : null,
+                })
+            }
+            const start = (Math.max(1, page || 1) - 1) * 30
+            return { comments: comments.slice(start, start + 30), maxPage: Math.max(1, Math.ceil(comments.length / 30)) }
+        } finally {
+            doc.dispose()
+        }
+    }
+
     comic = {
         loadInfo: async (id) => {
             let url = (id + "").indexOf("http") === 0 ? id : (this.baseUrl + "/watch?v=" + id)
@@ -638,93 +737,9 @@ class Hanime1Source extends ComicSource {
             }
         },
 
-        /**
-         * 加载评论 / 回复
-         * 主评论：/loadComment?id={视频id}&type=video&content=comment-tablink
-         * 回复：  /loadReplies?id={评论id}
-         * 返回 JSON：{ comments: "<html>" } 或 { replies: "<html>", comment_id }
-         */
         loadComments: async (comicId, subId, page, replyTo) => {
-            let vid = (comicId + "")
-            let m = vid.match(/watch\?v=(\d+)/)
-            if (m) vid = m[1]
-            else vid = vid.replace(/\D/g, "") || comicId
-
-            let html = ""
-            let isReply = !!replyTo
-
-            if (isReply) {
-                // 查看某条评论的回复
-                let url = this.baseUrl + "/loadReplies?id=" + encodeURIComponent(replyTo)
-                let res = await Network.get(url, this.headers)
-                if (res.status !== 200) return { comments: [], maxPage: 1 }
-                try {
-                    let data = JSON.parse(res.body)
-                    html = data.replies || ""
-                } catch (e) {
-                    html = res.body || ""
-                }
-            } else {
-                // 主评论列表
-                let url = this.baseUrl + "/loadComment?id=" + encodeURIComponent(vid)
-                    + "&type=video&content=comment-tablink"
-                let res = await Network.get(url, this.headers)
-                if (res.status !== 200) return { comments: [], maxPage: 1 }
-                try {
-                    let data = JSON.parse(res.body)
-                    html = data.comments || ""
-                } catch (e) {
-                    html = res.body || ""
-                }
-            }
-
-            if (!html) return { comments: [], maxPage: 1 }
-
-            // 提取每条评论的回复数（仅主评论列表有 "X 則回覆"）
-            let replyCounts = {}
-            if (!isReply) {
-                let reCount = /data-commentid="(\d+)"[\s\S]*?(\d+)\s*則回覆/g
-                let cm
-                while ((cm = reCount.exec(html)) !== null) {
-                    replyCounts[cm[1]] = parseInt(cm[2]) || 0
-                }
-            }
-
-            let comments = []
-            // 匹配：头像、用户名、时间、内容、评论id
-            let re = /<img class="img-circle"[^>]+src="([^"]+)"[\s\S]*?comment-index-text[^>]*>[\s\S]*?<a[^>]*>\s*([^<&]+?)(?:&nbsp;)*\s*<span[^>]*>([^<]+)<\/span>[\s\S]*?comment-index-text[^>]*>([^<]+)<\/div>[\s\S]*?data-reportable-id="(\d+)"/g
-            let mm
-            let seen = {}
-            while ((mm = re.exec(html)) !== null) {
-                let avatar = mm[1].replace(/\\/g, "")
-                let user = (mm[2] || "").replace(/&nbsp;/g, " ").trim()
-                let time = (mm[3] || "").trim()
-                let content = (mm[4] || "").replace(/&nbsp;/g, " ").trim()
-                let id = mm[5]
-                if (!content || seen[id]) continue
-                seen[id] = true
-                // 回复本身不再给回复数；主评论只在有回复时才给数字
-                // 无回复时 replyCount=null，避免点进去看到整页评论
-                let rc = isReply ? null : (replyCounts[id] || 0)
-                comments.push({
-                    userName: user || "匿名",
-                    avatar: avatar || undefined,
-                    content: content,
-                    time: time,
-                    id: id,
-                    replyCount: (rc && rc > 0) ? rc : null,
-                })
-            }
-
-            // 简单分页：每页 30 条
-            let pageSize = 30
-            let total = comments.length
-            let maxPage = Math.max(1, Math.ceil(total / pageSize))
-            let p = page > 0 ? page : 1
-            let start = (p - 1) * pageSize
-            let pageComments = comments.slice(start, start + pageSize)
-
-            return { comments: pageComments, maxPage: maxPage }
+            const match = String(comicId).match(/[?&]v=(\d+)/)
+            return this.loadDiscussion(match ? match[1] : comicId, page, replyTo)
         },
     }
 

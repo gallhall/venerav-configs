@@ -10,9 +10,9 @@
 class Hanime1ComicsSource extends ComicSource {
     name = "Hanime1 H漫画"
     key = "hanime1_comics"
-    version = "1.2.1"
+    version = "1.2.2"
     minAppVersion = "1.0.0"
-    url = ""
+    url = "https://cdn.jsdelivr.net/gh/gallhall/venerav-configs@main/hanime1_comics.js"
 
     baseUrl = "https://hanimeone.me"
 
@@ -165,6 +165,105 @@ class Hanime1ComicsSource extends ComicSource {
         optionList: [],
     }
 
+    // 每个源独立安装。只遍历评论正文，不把头像、按钮或第三方 HTML 带入正文。
+    commentBody(element) {
+        let content = ""
+        const emotes = {}
+        let number = 0
+        const visit = (parent) => {
+            const children = parent.children
+            let index = 0
+            for (const node of parent.nodes) {
+                if (node.type === "text") {
+                    content += node.text.replace(/\u00a0/g, " ").replace(/</g, "＜")
+                    continue
+                }
+                if (node.type !== "element") continue
+                const child = children[index++]
+                const tag = child.localName
+                if (tag === "br") {
+                    content += "\n"
+                } else if (tag === "img") {
+                    const attr = child.attributes
+                    const label = (attr.alt || attr.title || "").trim().replace(/[<>\r\n]/g, "")
+                    const src = (attr["data-src"] || attr["data-original"] || attr.src || "").trim()
+                    const url = this.absUrl(src) || (/^[\w.-]+\//.test(src) ? this.baseUrl + "/" + src : "")
+                    if (!url || /["<>\s]/.test(url)) {
+                        content += label || "[表情]"
+                        continue
+                    }
+                    const width = parseInt(attr.width || (attr.style || "").match(/(?:^|;)\s*width:\s*(\d+)px/i)?.[1], 10)
+                    if (/(?:emoji|emot(?:e|icon)|smil(?:e|i)|sticker|表情)/i.test([attr.class, url, label].join(" ")) ||
+                        (width > 0 && width <= 64) ||
+                        /^\[.+\]$/.test(label)) {
+                        let code = /^\[.+\]$/.test(label) ? label : "[" + (label || "表情") + "]"
+                        if (code.length > 60 || (emotes[code] && emotes[code].url !== url)) {
+                            code = "[表情" + (++number) + "]"
+                        }
+                        emotes[code] = { url, size: /sticker/i.test(url + attr.class) ? 44 : 22 }
+                        content += code
+                    } else {
+                        content += '<img src="' + url + '">'
+                    }
+                } else if (!["script", "style", "noscript"].includes(tag)) {
+                    visit(child)
+                }
+            }
+        }
+        visit(element)
+        return { content: content.trim(), emotes }
+    }
+
+    async loadDiscussion(id, page, replyTo) {
+        const type = "comic"
+        const url = replyTo
+            ? "/loadReplies?id=" + encodeURIComponent(replyTo)
+            : "/loadComment?id=" + encodeURIComponent(id) + "&type=" + type + "&content=comment-tablink"
+        const res = await Network.get(this.baseUrl + url, this.headers)
+        if (res.status !== 200) throw "评论加载失败: " + res.status
+        const data = /^\s*</.test(res.body) ? null : JSON.parse(res.body)
+        const html = data ? (replyTo ? data.replies : data.comments) : res.body
+        if (!html) return { comments: [], maxPage: 1 }
+        const doc = new HtmlDocument(html)
+        try {
+            const sentinel = doc.querySelector("#comment-scroll-sentinel")
+            const target = this.attr(sentinel, "data-foreign-id")
+            const kind = this.attr(sentinel, "data-type")
+            if (!replyTo && ((kind && kind !== type) || (target && target !== String(id)))) {
+                return { comments: [], maxPage: 1 }
+            }
+            const comments = []
+            const seen = new Set()
+            for (const row of doc.querySelectorAll(".report-btn-wrapper")) {
+                const fields = row.querySelectorAll(".comment-index-text")
+                const report = row.querySelector("[data-reportable-id]")
+                const commentId = this.attr(report, "data-reportable-id")
+                if (fields.length < 2 || !/^\d+$/.test(commentId) || seen.has(commentId)) continue
+                const body = this.commentBody(fields[1])
+                if (!body.content) continue
+                seen.add(commentId)
+                const time = this.text(fields[0].querySelector("span"))
+                const author = this.text(fields[0])
+                const group = replyTo ? row : row.parent
+                const avatar = this.absUrl(this.attr(group.querySelector("img.img-circle"), "src"))
+                const count = replyTo ? null : group.querySelector('[data-commentid="' + commentId + '"]')
+                const match = this.text(count).match(/(\d+)\s*(?:則|条|條)?\s*(?:回覆|回复)/)
+                comments.push({
+                    userName: (time && author.endsWith(time) ? author.slice(0, -time.length) : author).trim() || "匿名",
+                    avatar: avatar || undefined,
+                    ...body,
+                    time,
+                    id: commentId,
+                    replyCount: match ? Number(match[1]) || null : null,
+                })
+            }
+            const start = (Math.max(1, page || 1) - 1) * 30
+            return { comments: comments.slice(start, start + 30), maxPage: Math.max(1, Math.ceil(comments.length / 30)) }
+        } finally {
+            doc.dispose()
+        }
+    }
+
     comic = {
         loadInfo: async (id) => {
             let url = this.baseUrl + "/comic/" + id
@@ -227,7 +326,14 @@ class Hanime1ComicsSource extends ComicSource {
             })
         },
 
-                loadEp: async (comicId, epId) => {
+        loadComments: async (comicId, subId, page, replyTo) =>
+            this.loadDiscussion(comicId, page, replyTo),
+
+        // 该源的每部漫画只有一话，阅读器和详情页共用同一讨论。
+        loadChapterComments: async (comicId, epId, page, replyTo) =>
+            this.loadDiscussion(comicId, page, replyTo),
+
+        loadEp: async (comicId, epId) => {
             let url = this.baseUrl + "/comic/" + comicId
             let res = await Network.get(url, this.headers)
             if (res.status !== 200) {
