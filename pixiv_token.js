@@ -1,7 +1,7 @@
 class PixivToken extends ComicSource {
     name = "Pixiv"
     key = "pixiv_token"
-    version = "0.3.54"
+    version = "0.3.55"
     minAppVersion = "2.0.0"
     url = "https://cdn.jsdelivr.net/gh/gallhall/venerav-configs@main/pixiv_token.js"
     get oauthUrl() {
@@ -946,25 +946,36 @@ class PixivToken extends ComicSource {
         })
     }
 
-    /**
-     * 将 Pixiv 评论转为 Venera Comment。
-     * 贴纸评论 comment 文本为空，需用 stamp.stamp_url 显示。
-     */
+    // Pixiv 的括号表情按系列编号。仅传送本条评论中出现的表情，未知代码原样保留。
+    commentEmotes(text) {
+        const emotes = {}
+        if (!text.includes("(")) return emotes
+        const groups = [
+            ["normal", "surprise", "serious", "heaven", "happy", "excited", "sing", "cry"],
+            ["normal2", "shame2", "love2", "interesting2", "blush2", "fire2", "angry2", "shine2", "panic2"],
+            ["normal3", "satisfaction3", "surprise3", "smile3", "shock3", "gaze3", "wink3", "happy3", "excited3", "love3"],
+            ["normal4", "surprise4", "serious4", "love4", "shine4", "sweat4", "shame4", "sleep4"],
+            ["heart", "teardrop", "star"],
+        ]
+        groups.forEach((names, group) => names.forEach((name, index) => {
+            const code = "(" + name + ")"
+            if (!text.includes(code)) return
+            const id = (group + 1) * 100 + index + 1
+            emotes[code] = "https://s.pximg.net/common/images/emoji/" + id + ".png"
+        }))
+        return emotes
+    }
+
     mapPixivComment(c) {
-        let text = String(c.comment || "").trim()
-        let stampUrl =
-            c.stamp?.stamp_url ||
-            c.stamp?.url ||
-            ""
+        const text = String(c.comment || "").trim().replace(/</g, "＜")
+        const emotes = this.commentEmotes(text)
+        const stampUrl = c.stamp?.stamp_url || c.stamp?.url || c.stampLink || ""
         let content = text
-        if (!content && stampUrl) {
-            content = `<img src="${stampUrl}"/>`
-        } else if (content && stampUrl) {
-            content = `${content}<br/><img src="${stampUrl}"/>`
+        if (/^https?:\/\/[^\s"<>]+$/i.test(stampUrl)) {
+            // 旧客户端仍可将带标记的图片作为附件显示。
+            content += '<img data-emote="[贴纸]" size="48" src="' + stampUrl + '">'
         }
-        if (!content) {
-            content = "[表情]"
-        }
+        if (!content) content = "[表情]"
 
         let time = c.date || c.commentDate || ""
         if (typeof time === "string" && time.indexOf("+") >= 0) {
@@ -977,7 +988,8 @@ class PixivToken extends ComicSource {
                 c.user?.profile_image_urls?.medium ||
                 c.img ||
                 "",
-            content: content,
+            content,
+            emotes,
             time: time,
             id: String(c.id || ""),
             replyCount: c.has_replies || c.hasReplies ? 1 : 0,
