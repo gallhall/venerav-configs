@@ -76,6 +76,18 @@ test('sync keeps fixes, additions, removed keys and changed local scripts', () =
   }
 });
 
+test('retired sources stay out of the catalog during daily sync', () => {
+  const read = file => JSON.parse(readFileSync(new URL('../' + file, import.meta.url), 'utf8'));
+  const {excluded, pinned} = read('scripts/upstream.json');
+  const local = read('index.json');
+  assert.deepEqual(excluded, ['happy', 'mh1234']);
+  assert.ok(local.every(item => !excluded.includes(item.key)));
+  const incoming = [...local, ...excluded.map(key => ({key, fileName: key + '.js'}))];
+  const result = plan(local, incoming, [], pinned, () => false, excluded);
+  assert.deepEqual(result.index, local);
+  assert.ok(result.imports.every(item => !excluded.includes(item.key)));
+});
+
 test('pinned source updates never point back at the upstream repository', () => {
   const read = file => readFileSync(new URL('../' + file, import.meta.url), 'utf8');
   const {pinned} = JSON.parse(read('scripts/upstream.json'));

@@ -43,6 +43,10 @@ for (const fileName of [...touchedFiles].sort()) {
   const currentEntry = currentByFile.get(fileName);
   const baseEntry = baseByFile.get(fileName);
 
+  // A retired source must disappear from both the catalog and the tree.
+  if (baseEntry && !currentEntry && !fs.existsSync(filePath) &&
+      !currentIndex.some(item => item.key === baseEntry.key)) continue;
+
   if (!currentEntry) {
     errors.push(`${fileName}: missing entry in index.json.`);
     continue;

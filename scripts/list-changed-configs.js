@@ -13,7 +13,7 @@ if (!baseRef) {
   process.exit(1);
 }
 
-const output = execGit(["diff", "--name-only", `${baseRef}...HEAD`]);
+const output = execGit(["diff", "--name-only", "--diff-filter=d", `${baseRef}...HEAD`]);
 const files = output
   .split("\n")
   .map((line) => line.trim())

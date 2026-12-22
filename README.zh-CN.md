@@ -4,7 +4,7 @@
 
 [venera-v](https://github.com/gallhall/venera-v) 的漫画源列表。
 
-本仓库 fork 自 [venera-configs](https://github.com/venera-app/venera-configs)，每天自动同步未在本仓库修改的源，包含 venera 的全部漫画源，另外加上下面这些 venera-v 的源。
+本仓库 fork 自 [venera-configs](https://github.com/venera-app/venera-configs)，每天自动同步未在本仓库修改的源，排除已下架的嗨皮漫画和漫画1234，另外加上下面这些 venera-v 的源。
 
 ## 使用
 

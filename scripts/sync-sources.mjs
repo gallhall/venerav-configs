@@ -8,9 +8,9 @@ const git = (...args) => execFileSync('git', args, {maxBuffer: 8 * 1024 * 1024})
 const read = path => JSON.parse(fs.readFileSync(path, 'utf8'));
 const blob = (ref, file) => git('show', ref + ':' + file);
 
-export function plan(local, incoming, extra, pinned, changed) {
+export function plan(local, incoming, extra, pinned, changed, excluded = []) {
   const byKey = new Map(local.map(item => [item.key, item]));
-  const reserved = new Set(extra.map(item => item.key));
+  const reserved = new Set([...extra.map(item => item.key), ...excluded]);
   const owners = new Map(local.concat(extra).map(item => [item.fileName.toLowerCase(), item.key]));
   const index = [], imports = [], held = [];
   for (const item of incoming) {
@@ -56,7 +56,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     const before = previous.find(old => old.key === item.key);
     return before?.fileName !== item.fileName ||
       !blob('HEAD', item.fileName).equals(blob(state.revision, item.fileName));
-  });
+  }, state.excluded);
   for (const item of held) {
     const remote = incoming.find(x => x.key === item.key);
     const before = previous.find(x => x.key === item.key);
