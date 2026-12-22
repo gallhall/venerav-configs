@@ -4,11 +4,11 @@ class CopyManga extends ComicSource {
 
     key = "copy_manga_multi_accounts"
 
-    version = "1.4.1"
+    version = "1.4.2"
 
     minAppVersion = "1.6.0"
 
-    url = "https://cdn.jsdelivr.net/gh/venera-app/venera-configs@main/copy_manga_multi_accounts.js"
+    url = "https://cdn.jsdelivr.net/gh/gallhall/venerav-configs@main/copy_manga_multi_accounts.js"
 
     async getReqID() {
         if (this.copyRegion === "0") {
@@ -1403,7 +1403,11 @@ class CopyManga extends ComicSource {
         const res = await fetch(url, { headers: this.headers });
         if (res.status === 200) {
             let data = await res.json();
-            this.settings.base_url = data.results.api[0][0];
+            const nextBaseUrl = data.results?.api?.[0]?.[0];
+            if (typeof nextBaseUrl === 'string' && nextBaseUrl &&
+                this.settings.base_url && typeof this.settings.base_url === 'object') {
+                this.settings.base_url.default = nextBaseUrl;
+            }
         }
     }
 }

@@ -36,6 +36,55 @@ test('Picacg list and details agree even with zero placeholders', async () => {
   assert.equal(p.parseComic({thumb:{},totalLikes:0}).description, '');
 });
 
+test('Picacg fills missing list likes from details with caching and skips positive counts', async () => {
+  const fetched = [];
+  const p = source('picacg', 'Picacg', {
+    get: async (url) => {
+      fetched.push(url);
+      if (url.endsWith('/comics/missing-ok')) {
+        return {status: 200, body: JSON.stringify({data: {comic: {totalLikes: 88, likesCount: 0}}})};
+      }
+      if (url.endsWith('/comics/missing-zero')) {
+        return {status: 200, body: JSON.stringify({data: {comic: {totalLikes: 0, likesCount: 0}}})};
+      }
+      throw new Error('network failed');
+    },
+  });
+  Object.defineProperty(p, 'isLogged', {get: () => true});
+  p.buildHeaders = () => ({});
+  const list = [
+    {_id: 'already-ok', thumb: {}, totalLikes: 760},
+    {_id: 'missing-ok', thumb: {}, totalLikes: 0, likesCount: 0},
+    {_id: 'missing-zero', thumb: {}, likesCount: 0},
+    {_id: 'missing-fail', thumb: {}, totalLikes: 0},
+  ];
+  const first = await p.parseComics(list);
+  assert.deepEqual(first.map(c => c.description), ['760 likes', '88 likes', '', '']);
+  assert.deepEqual(fetched, [
+    'https://example.invalid/comics/missing-ok',
+    'https://example.invalid/comics/missing-zero',
+    'https://example.invalid/comics/missing-fail',
+  ]);
+  const second = await p.parseComics(list.slice(0, 3));
+  assert.deepEqual(second.map(c => c.description), ['760 likes', '88 likes', '']);
+  assert.equal(fetched.length, 3);
+});
+
+test('CopyManga refreshAppApi updates default without clobbering setting schema', async () => {
+  const fetch = async () => ({
+    status: 200,
+    json: async () => ({results: {api: [['api.copy202601.com']]}}),
+  });
+  for (const file of ['copy_manga', 'copy_manga_multi_accounts']) {
+    const c = source(file, 'CopyManga', {}, {fetch});
+    c.afterRequest = () => {};
+    Object.defineProperty(c, 'headers', {get: () => ({})});
+    await c.refreshAppApi();
+    assert.equal(typeof c.settings.base_url, 'object');
+    assert.equal(c.settings.base_url.default, 'api.copy202601.com');
+  }
+});
+
 test('anonymous authentication cannot recursively refresh or retry quota errors', async () => {
   let calls = 0;
   const reject = async () => {
