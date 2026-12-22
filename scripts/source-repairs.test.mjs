@@ -134,23 +134,71 @@ test('Jump keeps large episode IDs and only returns public main pages', async ()
   await assert.rejects(jump.comic.loadEp('web_1', 'web_' + id), /免费阅读/);
 });
 
-for (const [file, name, comic, ep, url] of [
-  ['ccc', 'CCC', 'web_143', 'web_home', 'https://www.creative-comic.tw/zh/comics/143'],
-  ['comic_walker', 'ComicWalker', 'web_KC_3_S', 'web_KC_7_E',
-    'https://comic-walker.com/detail/KC_3_S/episodes/KC_7_E'],
-]) {
-  test(file + ' web chapters only open the official site after confirmation', async () => {
-    let buttons, opened;
-    const s = source(file, name, {}, {UI: {
-      showDialog: (_, __, actions) => { buttons = actions; },
-      launchUrl: target => { opened = target; },
-    }});
-    await assert.rejects(s.comic.loadEp(comic, '../invalid'), /章节编号/);
-    await assert.rejects(s.comic.loadEp('web_../invalid', ep), /作品编号/);
-    await s.comic.loadEp(comic, ep);
-    buttons[0].callback();
-    assert.equal(opened, undefined);
-    buttons[1].callback();
-    assert.equal(opened, url);
+test('Walker waits for one anonymous session on cold start and never auto-rents', async () => {
+  let ready, posts = 0;
+  const gate = new Promise(resolve => { ready = resolve; });
+  const c = source('comic_walker', 'ComicWalker', {
+    get: async url => {
+      if (url.startsWith('https://itunes.')) return {status:503};
+      if (url.includes('/episodes/')) return {status:200, body:'{"plans":[{"type":"paid"}]}'};
+      return {status:200, body:'{"resources":[{"id":"native","title":"test"}]}'};
+    },
+    post: async url => {
+      assert.ok(url.endsWith('/v1/users'));
+      posts++;
+      await gate;
+      return {status:200, body:'{"resources":{"access_token":"fixture"}}'};
+    },
   });
-}
+  let token;
+  c.saveData = (_, value) => { token = value; };
+  c.loadData = () => token;
+  const loading = c.init();
+  const result = c.search.load('test', [], 1).then(r => {
+    assert.equal(token, 'fixture');
+    return r;
+  });
+  await new Promise(resolve => setImmediate(resolve));
+  ready();
+  await loading;
+  assert.equal((await result).comics[0].id, 'native');
+  await assert.rejects(c.comic.loadEp('native', '1'), /免费/);
+  assert.equal(posts, 1);
+});
+
+test('CCC native free reader loads page batches once and renews expired sessions', async () => {
+  let sessions = 0, batches = 0, now = 100;
+  const images = sequence => [{sequence, url: 'https://storage.googleapis.com/img/' + sequence}];
+  const c = source('ccc', 'CCC', {
+    get: async () => ({status: 200, body: JSON.stringify({
+      title: 'test', chapters: [
+        {legacyId: 7, title: 'paid', access: {kind: 'paid'}},
+        {legacyId: 5, title: 'first', access: {kind: 'free'}},
+      ],
+    })}),
+    post: async (url, _, body) => {
+      if (url.endsWith('/session')) {
+        sessions++;
+        return {status: 201, body: JSON.stringify({
+          chapterId: '5', ticket: 'fixture', settings: {batchSize: 1},
+          pages: [{sequence: 1}, {sequence: 2}],
+          batch: {images: images(1), validForMs: 120000},
+        })};
+      }
+      assert.equal(body.start, 2);
+      batches++;
+      return {status: 200, body: JSON.stringify({images: images(2)})};
+    },
+  }, {Date: {now: () => now}});
+  const info = await c.comic.loadInfo('143');
+  assert.deepEqual([...info.chapters.keys()], ['web_5']);
+  const {images: pages} = await c.comic.loadEp('143', 'web_5');
+  assert.equal(pages.length, 2);
+  const read = () => c.comic.onImageLoad(pages[1], '143', 'web_5');
+  assert.equal((await Promise.all([read(), read()]))[0].url, images(2)[0].url);
+  assert.equal(batches, 1);
+  now += 121000;
+  await read();
+  assert.equal(sessions, 2);
+  await assert.rejects(c.comic.loadEp('web_143', 'web_home'), /章节编号/);
+});

@@ -196,8 +196,8 @@ class CCC extends ComicSource {
             const title = img?.alt?.trim() || link.attributes["aria-label"]?.match(/《(.+?)》/)?.[1];
             const cover = img?.src || img?.["data-src"];
             if (!title || !cover) continue;
-            items.set(id, new Comic({id: "web_" + id, title, cover,
-                subtitle: "仅官网首页 · 浏览器阅读", tags: []}));
+            items.set(id, new Comic({id, title, cover,
+                subtitle: "首页作品 · 免费章节", tags: []}));
         }
         if (!items.size) throw new Error("官网没有可识别的作品");
         const query = keyword.trim().toLowerCase();
@@ -209,29 +209,72 @@ class CCC extends ComicSource {
         return "/comics/" + id;
     }
 
+    publicApi = "https://www.creative-comic.tw/api/v1/comics/";
+    readers = new Map();
+
     async webDetails(id) {
         const path = this.webPath(id);
-        const doc = await this.webDocument(path);
-        const meta = key => doc.querySelector('meta[property="og:' + key + '"]')?.attributes.content || "";
-        const title = doc.querySelector(".chapter-list")?.attributes["data-comic-title"] || meta("title");
-        if (!title) throw new Error("官网没有返回作品详情");
+        const res = await Network.get(this.publicApi + id);
+        if (res.status !== 200) throw new Error("作品详情加载失败，HTTP " + res.status);
+        const data = JSON.parse(res.body);
         const chapters = new Map();
-        if (!chapters.size) chapters.set("web_home", "在官网查看章节");
-        return new ComicDetails({title, cover: meta("image"), tags: {}, chapters,
-            description: "接口暂不可用，当前仅支持浏览器阅读。\n" + meta("description"),
-            url: this.webRoot + path});
+        for (const ep of [...data.chapters].reverse()) {
+            if (ep.access?.kind !== "free" || !/^\d+$/.test(ep.legacyId)) continue;
+            chapters.set("web_" + ep.legacyId, [ep.volumeName, ep.title].filter(Boolean).join(" ") || String(ep.number));
+        }
+        if (!chapters.size) throw new Error("本作品暂无免费章节");
+        return new ComicDetails({title: data.title, cover: data.cover?.url || data.shareImage?.url || "",
+            tags: {}, chapters, description: data.summary || "", url: this.webRoot + path});
     }
 
-    openWebChapter(id, ep) {
-        const url = this.webRoot + this.webPath(id);
-        if (ep !== "web_home") {
-            throw new Error("章节编号无效");
+    async readerRequest(path, body) {
+        const res = await Network.post(this.publicApi + path, {
+            "Content-Type": "application/json", "Origin": "https://www.creative-comic.tw",
+        }, body);
+        if (res.status < 200 || res.status >= 300) throw new Error("CCC 章节访问失败，HTTP " + res.status);
+        return JSON.parse(res.body);
+    }
+
+    async readerSession(comicId, ep) {
+        const id = comicId.replace(/^web_/, "");
+        this.webPath(id);
+        if (!/^web_\d+$/.test(ep)) throw new Error("章节编号无效");
+        const path = id + "/chapters/" + ep.slice(4) + "/reader/";
+        let entry = this.readers.get(path);
+        if (!entry || entry.expires <= Date.now()) {
+            // Share concurrent requests, never persist tickets or temporary image URLs.
+            entry = {expires: Infinity};
+            entry.session = this.readerRequest(path + "session", {}).then(data => {
+                if (String(data.chapterId) !== ep.slice(4) || !data.pages?.length ||
+                    !Number.isInteger(data.settings?.batchSize) || data.settings.batchSize < 1 ||
+                    !(data.batch?.validForMs > 0)) throw new Error("CCC 未返回可读页面");
+                entry.expires = Date.now() + data.batch.validForMs * 0.9;
+                const batches = new Map([[1, Promise.resolve(data.batch)]]);
+                return {path, data, batches};
+            }).catch(error => {
+                if (this.readers.get(path) === entry) this.readers.delete(path);
+                throw error;
+            });
+            if (this.readers.size >= 5) this.readers.delete(this.readers.keys().next().value);
+            this.readers.set(path, entry);
         }
-        UI.showDialog("官网阅读", "当前章节需要在浏览器中阅读，是否打开官网？", [
-            {text: "取消", callback: () => {}},
-            {text: "打开官网", callback: () => UI.launchUrl(url)},
-        ]);
-        return {images: []};
+        return entry.session;
+    }
+
+    async readerImage(comicId, ep, key) {
+        const {path, data, batches} = await this.readerSession(comicId, ep);
+        const seq = Number(key.match(/^ccc_page_(\d+)$/)?.[1]);
+        if (!data.pages.some(page => page.sequence === seq)) throw new Error("页码无效");
+        const size = data.settings.batchSize;
+        const start = Math.floor((seq - 1) / size) * size + 1;
+        if (!batches.has(start)) {
+            batches.set(start, this.readerRequest(path + "batch", {ticket: data.ticket, start})
+                .catch(error => { batches.delete(start); throw error; }));
+        }
+        const batch = await batches.get(start);
+        const url = batch.images?.find(page => page.sequence === seq)?.url;
+        if (!url?.startsWith("https://")) throw new Error("CCC 未返回该页图片");
+        return {url};
     }
 
     explore = [
@@ -252,10 +295,11 @@ class CCC extends ComicSource {
              * - for `mixed` type, use param `page` as index. for each index(0-based), return {data: [], maxPage: number?}, data is an array contains Comic[] or {title: string, comics: Comic[], viewMore: string?}
              */
             load: async () => {
+                if (!this.isLogged) return {"首页作品 · 免费章节": await this.webCatalog()};
                 const res = await Network.get(`${this.apiUrl}/public/home_v2`, await this.getApiHeaders());
                 const result = {};
                 if (res.status === 403 || res.status >= 500) {
-                    return {"官网首页 · 浏览器阅读": await this.webCatalog()};
+                    return {"首页作品 · 免费章节": await this.webCatalog()};
                 }
                 const jsonData = this.readData(res);
                 let curTitle = null;
@@ -369,6 +413,7 @@ class CCC extends ComicSource {
          * @returns {Promise<{comics: Comic[], maxPage: number}>}
          */
         load: async (keyword, options, page) => {
+            if (!this.isLogged) return {comics: page > 1 ? [] : await this.webCatalog(keyword), maxPage: 1};
             try {
                 options[0] = "&sort_by=" + options[0];
                 if (options[1]) {
@@ -598,7 +643,9 @@ class CCC extends ComicSource {
          */
         loadInfo: async (id) => {
             if (id.startsWith("web_")) return this.webDetails(id.slice(4));
+            if (!this.isLogged) return this.webDetails(id);
             const res = await Network.get(`${this.apiUrl}/book/${id}/info`, await this.getApiHeaders());
+            if (res.status === 403 && /^\d+$/.test(id)) return this.webDetails(id);
             const jsonData = this.readData(res);
             const authors = [];
             for (let a of jsonData["author"]) {
@@ -663,7 +710,10 @@ class CCC extends ComicSource {
          * @returns {Promise<{images: string[]}>}
          */
         loadEp: async (comicId, epId) => {
-            if (comicId.startsWith("web_")) return this.openWebChapter(comicId.slice(4), epId);
+            if (epId?.startsWith("web_") || comicId.startsWith("web_")) {
+                const {data} = await this.readerSession(comicId, epId);
+                return {images: data.pages.map(page => "ccc_page_" + page.sequence)};
+            }
             const res = await Network.get(`${this.apiUrl}/book/chapter/${epId}`, await this.getApiHeaders());
             if (res.status == 403) {
                 UI.showDialog("提示", "該章節需付費后閲讀", [
@@ -697,6 +747,7 @@ class CCC extends ComicSource {
          * @returns {{} | Promise<{}>}
          */
         onImageLoad: async (url, comicId, epId) => {
+            if (url.startsWith("ccc_page_")) return this.readerImage(comicId, epId, url);
             const res = await Network.get(`${this.apiUrl}/book/chapter/image/${url}`, await this.getApiHeaders());
             const encryptedKey = Convert.decodeBase64(this.readData(res)["key"]);
             let token = this.loadData("token");
