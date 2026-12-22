@@ -1,0 +1,63 @@
+name: Publish source index
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_run:
+    workflows: [Sync upstream]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: node scripts/source-index.mjs "$RUNNER_TEMP/index.json"
+
+  publish:
+    if: github.repository == 'gallhall/venerav-configs' && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    concurrency: source-index-main
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          persist-credentials: false
+      - name: Build from the current main branch
+        run: node scripts/source-index.mjs "$RUNNER_TEMP/index.json"
+      - name: Publish and verify the machine-readable index
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          rev=$(git rev-parse HEAD)
+          cd "$RUNNER_TEMP"
+          if gh release view source-index -R "$GITHUB_REPOSITORY" --json isPrerelease --jq .isPrerelease > prerelease; then
+            grep -qx true prerelease
+            if gh release download source-index -R "$GITHUB_REPOSITORY" -p index.json -O previous.json && cmp -s index.json previous.json; then
+              echo "Index already published"
+            else
+              gh release upload source-index index.json -R "$GITHUB_REPOSITORY" --clobber
+            fi
+          else
+            gh release create source-index index.json -R "$GITHUB_REPOSITORY" --target "$rev" --prerelease --latest=false --title "源仓库更新索引" --notes "供 Venera-V 自动读取，无需手动下载。每项的 revision 对应实际脚本提交。"
+          fi
+          for delay in 0 5 15 30 60; do
+            sleep "$delay"
+            if curl -fsSL --max-time 20 "https://github.com/$GITHUB_REPOSITORY/releases/download/source-index/index.json" -o actual.json && cmp -s index.json actual.json; then
+              echo "Verified $rev"
+              exit 0
+            fi
+          done
+          exit 1
