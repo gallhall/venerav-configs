@@ -98,6 +98,7 @@ class Picacg extends ComicSource {
     }
 
     parseComic(comic) {
+        const likes = this.likeCount(comic)
         let tags = []
         tags.push(...(comic.tags ?? []))
         tags.push(...(comic.categories ?? []))
@@ -107,7 +108,7 @@ class Picacg extends ComicSource {
             subTitle: comic.author,
             cover: comic.thumb.fileServer + '/static/' + comic.thumb.path,
             tags: tags,
-            description: `${this.likeCount(comic) ?? 0} likes`,
+            description: likes == null ? "" : `${likes} likes`,
             maxPage: comic.pagesCount,
         })
     }

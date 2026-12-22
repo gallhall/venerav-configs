@@ -33,7 +33,7 @@ class Baozi extends ComicSource {
         { value: "twmanga.com" },
         { value: "dinnerku.com" },
       ],
-      default: "webmota.com",
+      default: "bzmgcn.com",
     },
     cdn_domains: {
       title: "图片资源站域名",
@@ -76,16 +76,16 @@ class Baozi extends ComicSource {
 
   // Only fail over public reads. Login and bookmarks stay on the selected host.
   async publicPage(path) {
-    const origin = this.baseUrl === "https://cn.bzmgcn.com" && this.readOrigin
-      ? this.readOrigin : this.baseUrl;
-    const response = await Network.get(origin + path);
-    if (origin === "https://cn.bzmgcn.com" && response.status === 403) {
-      const fallback = "https://cn.webmota.com";
-      const retry = await Network.get(fallback + path);
-      if (retry.status === 200) this.readOrigin = fallback;
-      return retry;
-    }
-    return response;
+    const origin = this.baseUrl;
+    const read = host => Network.get(host + (typeof path === "function" ? path(host) : path));
+    if (origin !== "https://cn.bzmgcn.com") return read(origin);
+    const fallback = "https://cn.webmota.com";
+    if (this.usePublicFallback) return read(fallback);
+    const response = await read(origin);
+    if (response.status !== 403) return response;
+    const retry = await read(fallback);
+    if (retry.status === 200) this.usePublicFallback = true;
+    return retry;
   }
 
   /// 账号
@@ -280,8 +280,8 @@ class Baozi extends ComicSource {
   /// 分类漫画页面, 即点击分类标签后进入的页面
   categoryComics = {
     load: async (category, param, options, page) => {
-      let res = await Network.get(
-        `${this.baseUrl}/api/bzmhq/amp_comic_list?type=${param}&region=${options[0]}&state=${options[1]}&filter=%2a&page=${page}&limit=36&language=${this.lang}&__amp_source_origin=${this.baseUrl}`
+      let res = await this.publicPage(origin =>
+        `/api/bzmhq/amp_comic_list?type=${param}&region=${options[0]}&state=${options[1]}&filter=%2a&page=${page}&limit=36&language=${this.lang}&__amp_source_origin=${origin}`
       );
       if (res.status !== 200) {
         throw "Invalid status code: " + res.status;

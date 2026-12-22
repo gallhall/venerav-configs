@@ -30,6 +30,8 @@ test('Picacg list and details agree even with zero placeholders', async () => {
   assert.equal(p.likeCount({likesCount:33,totalLikes:0}),33);
   assert.equal(p.likeCount({likesCount:0}),0);
   assert.equal(p.likeCount({}),null);
+  assert.equal(p.parseComic({thumb:{}}).description, '');
+  assert.equal(p.parseComic({thumb:{},totalLikes:0,likesCount:0}).description, '0 likes');
 });
 
 test('anonymous authentication cannot recursively refresh or retry quota errors', async () => {
@@ -87,4 +89,21 @@ test('pinned source updates never point back at the upstream repository', () => 
 test('Baozi refuses empty chapter ids before issuing a request', async () => {
   const baozi = source('baozi', 'Baozi', {});
   await assert.rejects(baozi.comic.loadEp('book', null), /章节编号/);
+});
+
+test('Baozi public fallback keeps the configured account origin', async () => {
+  const seen = [];
+  const b = source('baozi','Baozi',{get: async url => {
+    seen.push(url);
+    return {status: seen.length === 1 ? 403 : 200, body:'{"items":[]}'};
+  }});
+  b.loadSetting = () => null;
+  await b.categoryComics.load('all','all',['all','all'],1);
+  assert.equal(b.baseUrl, 'https://cn.bzmgcn.com');
+  assert.equal(seen.length,2);
+  assert.ok(seen[1].startsWith('https://cn.webmota.com/api/'));
+  assert.ok(seen[1].endsWith('__amp_source_origin=https://cn.webmota.com'));
+  b.loadSetting = key => key === 'domains' ? 'twmanga.com' : null;
+  await b.publicPage('/comic/test');
+  assert.equal(seen[2], 'https://cn.twmanga.com/comic/test');
 });
