@@ -14,8 +14,11 @@ export function plan(local, incoming, extra, pinned, changed) {
   const owners = new Map(local.concat(extra).map(item => [item.fileName.toLowerCase(), item.key]));
   const index = [], imports = [], held = [];
   for (const item of incoming) {
+    assert.equal(typeof item.key, 'string');
+    assert.equal(typeof item.fileName, 'string');
     assert.match(item.fileName, /^[a-zA-Z0-9_-]+\.js$/);
     if (reserved.has(item.key)) continue;
+    assert(!index.some(x => x.key === item.key), 'Duplicate key: ' + item.key);
     const current = byKey.get(item.key);
     const name = item.fileName.toLowerCase();
     const owner = owners.get(name);

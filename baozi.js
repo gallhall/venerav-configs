@@ -10,7 +10,7 @@ class Baozi extends ComicSource {
   minAppVersion = "1.0.0";
 
   // 更新链接
-  url = "https://cdn.jsdelivr.net/gh/venera-app/venera-configs@main/baozi.js";
+  url = "https://cdn.jsdelivr.net/gh/gallhall/venerav-configs@main/baozi.js";
 
   settings = {
     language: {
@@ -76,7 +76,8 @@ class Baozi extends ComicSource {
 
   // Only fail over public reads. Login and bookmarks stay on the selected host.
   async publicPage(path) {
-    const origin = this.readOrigin || this.baseUrl;
+    const origin = this.baseUrl === "https://cn.bzmgcn.com" && this.readOrigin
+      ? this.readOrigin : this.baseUrl;
     const response = await Network.get(origin + path);
     if (origin === "https://cn.bzmgcn.com" && response.status === 403) {
       const fallback = "https://cn.webmota.com";
@@ -437,29 +438,22 @@ class Baozi extends ComicSource {
         updateTime = getLastChapterText();
       }
       let description = document.querySelector(".comics-detail__desc")?.text.trim() || "";
-      let chapters = new Map();
-      let i = 0;
-      for (let c of document.querySelectorAll(
-        "div#chapter-items > div.comics-chapters > a > div > span"
-      )) {
-        chapters.set(i.toString(), c.text.trim());
-        i++;
+      const chapters = new Map();
+      let links = document.querySelectorAll("#chapter-items .comics-chapters > a, #chapters_other_list .comics-chapters > a");
+      if (!links.length) {
+        links = Array.from(document.querySelectorAll(".comics-chapters > a")).reverse();
       }
-      for (let c of document.querySelectorAll(
-        "div#chapters_other_list > div.comics-chapters > a > div > span"
-      )) {
-        chapters.set(i.toString(), c.text.trim());
-        i++;
+      for (const link of links) {
+        const href = link.attributes["href"] || "";
+        const section = href.match(/[?&]section_slot=(\d+)/)?.[1] || "0";
+        const slot = href.match(/[?&]chapter_slot=(\d+)/)?.[1];
+        if (slot == null) continue;
+        const key = section === "0" ? slot : section + "_" + slot;
+        chapters.set(key, link.querySelector("span")?.text.trim() || link.text.trim());
       }
-      if (i === 0) {
-        // 将倒序的最新章节反转
-        const spans = Array.from(
-          document.querySelectorAll("div.comics-chapters > a > div > span")
-        ).reverse();
-        for (let c of spans) {
-          chapters.set(i.toString(), c.text.trim());
-          i++;
-        }
+      if (!chapters.size) {
+        throw new Error(document.querySelector(".empty_chapters_tips")?.text.trim() ||
+          "包子漫画暂未提供可读章节");
       }
       let recommend = [];
       for (let c of document.querySelectorAll("div.recommend--item")) {
@@ -497,7 +491,9 @@ class Baozi extends ComicSource {
     loadEp: async (comicId, epId) => {
       const images = [];
 
-      const chapter = "/comic/chapter/" + encodeURIComponent(comicId) + "/0_" + epId;
+      if (!/^\d+(?:_\d+)?$/.test(epId)) throw new Error("缺少有效的章节编号");
+      const slots = String(epId).includes("_") ? epId : "0_" + epId;
+      const chapter = "/comic/chapter/" + encodeURIComponent(comicId) + "/" + slots;
       const cdn = this.loadSetting("cdn_domains");
       const quality = this.loadSetting("image_quality");
       for (let page = 1; ; page++) {

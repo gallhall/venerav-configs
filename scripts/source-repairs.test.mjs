@@ -73,3 +73,18 @@ test('sync keeps fixes, additions, removed keys and changed local scripts', () =
     assert.throws(()=>plan(local,[{key:'new', fileName}],[item('own')],[],()=>false));
   }
 });
+
+test('pinned source updates never point back at the upstream repository', () => {
+  const read = file => readFileSync(new URL('../' + file, import.meta.url), 'utf8');
+  const {pinned} = JSON.parse(read('scripts/upstream.json'));
+  const index = JSON.parse(read('index.json'));
+  for (const key of pinned) {
+    const {fileName} = index.find(item => item.key === key);
+    assert.ok(read(fileName).includes('gallhall/venerav-configs@main/' + fileName), key);
+  }
+});
+
+test('Baozi refuses empty chapter ids before issuing a request', async () => {
+  const baozi = source('baozi', 'Baozi', {});
+  await assert.rejects(baozi.comic.loadEp('book', null), /章节编号/);
+});
