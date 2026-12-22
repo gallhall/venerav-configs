@@ -30,5 +30,14 @@ for (const source of extra) {
 const extraKeys = new Set(extra.map((source) => source.key));
 const merged = upstream.filter((source) => !extraKeys.has(source.key)).concat(extra);
 
+// A lagging upstream index must not hide updates already in the merged scripts.
+for (const item of merged) {
+    if (!/^[a-zA-Z0-9_-]+\.js$/.test(item.fileName)) throw Error("Invalid source filename");
+    const script = fs.readFileSync(item.fileName, "utf8");
+    const version = script.match(/^\s*version\s*=\s*["']([^"']+)["']/m)?.[1];
+    if (!version) throw Error("Missing version in " + item.fileName);
+    item.version = version;
+}
+
 fs.writeFileSync(outputPath, JSON.stringify(merged, null, 4) + "\n");
 console.log(`${upstream.length} upstream + ${extra.length} own sources -> ${merged.length}`);

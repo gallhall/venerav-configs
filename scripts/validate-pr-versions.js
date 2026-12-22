@@ -145,7 +145,7 @@ function diffIndexEntries(baseByFile, currentByFile) {
 }
 
 function isConfigFile(filePath) {
-  if (!filePath.endsWith(".js")) {
+  if (filePath.startsWith("scripts/") || !filePath.endsWith(".js")) {
     return false;
   }
   const baseName = path.basename(filePath);
