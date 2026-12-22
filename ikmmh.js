@@ -43,11 +43,11 @@ async function validatorGet(url, headers) {
   return res;
 }
 
-async function validatorPost(url, headers, body) {
-  let res = await Network.post(url, headers, body);
+async function validatorPost(url, headers, body, extra) {
+  let res = await Network.post(url, headers, body, extra);
   assertSiteAccessible(res, url);
   for (let retry = 0; retry < 2 && needPassValidator(res.body); retry++) {
-    res = await Network.post(url, headers, body);
+    res = await Network.post(url, headers, body, extra);
     assertSiteAccessible(res, url);
   }
   return res;
@@ -346,6 +346,58 @@ function shouldUseReadPicsApi(config) {
   const isDm5Cover = /\/\d+\/(\d+)\/\1_b\.(?:jpe?g|png|webp)(?:[?#].*)?$/i.test(cover);
   const isOhmanhuaCover = /\/cover\/co\d+\.[a-z0-9]+(?:[?#].*)?$/i.test(cover);
   return !isDm5Cover && !isOhmanhuaCover;
+}
+
+// The reader issues a fresh value for this chapter only. Never persist it
+// or send it to the image CDN or a different site configured later.
+function chapterToken(headers, epId) {
+  const key = Object.keys(headers || {}).find(k => k.toLowerCase() === "x-mk-ctok");
+  if (!key) return "";
+  const origin = String(epId).match(/^https?:\/\/[^/]+/i)?.[0];
+  if (!origin || origin.toLowerCase() !== Ikm.baseUrl.toLowerCase()) {
+    throw new Error("章节地址与当前站点不一致，请刷新作品详情后重试");
+  }
+  return String(headers[key] || "").trim();
+}
+
+async function fetchChapterPages(config, epId, token) {
+  const images = [];
+  let total;
+  for (let batch = 0; batch < 80; batch++) {
+    const res = await validatorPost(
+      `${Ikm.baseUrl}/api/comic/read/pics`,
+      { ...Ikm.jsonHead, referer: epId },
+      `id=${encodeURIComponent(config.apiCid || config.cid)}&aid=${encodeURIComponent(config.aid)}` +
+        `&offset=${images.length}&limit=10&ctok=${encodeURIComponent(token)}`,
+      { maskDataInLog: true }
+    );
+    let result;
+    try {
+      result = JSON.parse(res.body);
+    } catch (_) {
+      throw new Error("章节图片接口响应异常，请重新打开章节");
+    }
+    const data = result?.data;
+    if ((result?.code != null && Number(result.code) !== 1) ||
+        !Array.isArray(data?.pic) || !data.pic.length) {
+      throw new Error("章节图片列表为空或未获授权，请重新打开章节");
+    }
+    const count = Number(data.total);
+    if (!Number.isSafeInteger(count) || count <= 0 ||
+        (total != null && count !== total) || images.length + data.pic.length > count) {
+      throw new Error("章节页数异常，请刷新后重试");
+    }
+    total = count;
+    for (const item of data.pic) {
+      const url = absoluteUrl(item?.pic, epId);
+      if (!/^https?:\/\//i.test(url) || /\/static\/msnot_vip\.png/i.test(url)) {
+        throw new Error("章节图片不可用，请确认阅读权限后重试");
+      }
+      images.push(url);
+    }
+    if (images.length === total) return images;
+  }
+  throw new Error("章节图片列表未加载完整，请重试");
 }
 
 function parseReadPicsImages(res, epId) {
@@ -653,7 +705,7 @@ function countLockedReaderPlaceholders(html) {
 
 function encodeImageRequestUrl(url) {
   try {
-    return encodeURI(url);
+    return encodeURI(url).replace(/%25([a-f0-9]{2})/gi, "%$1");
   } catch (_) {
     return url;
   }
@@ -713,7 +765,7 @@ class Ikm extends ComicSource {
   // 基础配置
   name = "爱看漫";
   key = "ikmmh";
-  version = "1.0.7";
+  version = "1.0.8";
   minAppVersion = "1.0.0";
   url = "https://cdn.jsdelivr.net/gh/gallhall/venerav-configs@main/ikmmh.js";
   // 常量定义
@@ -1225,7 +1277,14 @@ class Ikm extends ComicSource {
           ...Ikm.webHeaders,
           "referer": comicId || Ikm.baseUrl,
         };
-        let res = await validatorGet(epId, chapterHeaders);
+        chapterHeaders["cache-time"] = "no";
+        const res = await validatorGet(epId, chapterHeaders);
+        const token = chapterToken(res.headers, epId);
+        if (token) {
+          const config = readConfigFromChapterUrl(epId) || extractReadConfig(res.body);
+          if (!config) throw new Error("无法识别章节地址，请刷新作品详情");
+          return { images: await fetchChapterPages(config, epId, token) };
+        }
 
         let document = new HtmlDocument(res.body);
         const lockedPlaceholderCount = countLockedReaderPlaceholders(res.body);
