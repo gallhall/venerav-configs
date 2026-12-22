@@ -10,10 +10,13 @@
     "lanraragi",
     "komga",
     "comic_walker",
-    "mh1234",
     "ccc",
     "manwaba",
     "jcomic",
     "zaimanhua"
+  ],
+  "excluded": [
+    "happy",
+    "mh1234"
   ]
 }
