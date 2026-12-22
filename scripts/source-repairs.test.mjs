@@ -28,6 +28,7 @@ test('Picacg list and details agree even with zero placeholders', async () => {
   assert.equal(p.parseComic(comic).description, '42 likes');
   assert.equal((await p.comic.loadInfo('sample')).likesCount, 42);
   assert.equal(p.likeCount({likesCount:33,totalLikes:0}),33);
+  assert.equal(p.likeCount({totalLikes:2232,likesCount:12263}),12263);
   assert.equal(p.likeCount({likesCount:0}),0);
   assert.equal(p.likeCount({}),null);
   assert.equal(p.parseComic({thumb:{}}).description, '');

@@ -3,7 +3,7 @@ class Picacg extends ComicSource {
 
     key = "picacg"
 
-    version = "1.0.9"
+    version = "1.0.10"
 
     minAppVersion = "1.0.0"
 
@@ -94,7 +94,7 @@ class Picacg extends ComicSource {
             .filter(value => typeof value === 'number' ||
                 (typeof value === 'string' && /^\d+$/.test(value)))
             .map(Number).filter(value => Number.isSafeInteger(value) && value >= 0);
-        return counts.find(value => value > 0) ?? counts[0] ?? null;
+        return counts.length > 0 ? Math.max(...counts) : null;
     }
 
     static maxMissingLikesPerPage = 12
