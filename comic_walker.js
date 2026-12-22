@@ -1,10 +1,10 @@
 class ComicWalker extends ComicSource {
   name = "カドコミ";
   key = "comic_walker";
-  version = "1.0.1";
+  version = "1.0.2";
   minAppVersion = "1.6.0";
   url =
-    "https://cdn.jsdelivr.net/gh/venera-app/venera-configs@main/comic_walker.js";
+    "https://cdn.jsdelivr.net/gh/gallhall/venerav-configs@main/comic_walker.js";
 
   api_key = "ytBrdQ2ZYdRQguqEusVLxQVUgakNnVht";
 
@@ -27,70 +27,61 @@ class ComicWalker extends ComicSource {
   }
 
   async refreshToken() {
-    const res = await this.request(
-      `${this.api_base}/v1/users`,
-      this.headers,
-      "POST",
-    );
-
-    this.saveData("token", res.resources.access_token);
-    return res.resources.access_token;
+    if (!this.refreshing) {
+      this.refreshing = (async () => {
+        const headers = this.headers;
+        delete headers.Authorization;
+        const res = await this.request(
+          this.api_base + "/v1/users", headers, "POST", undefined, false,
+        );
+        const token = res?.resources?.access_token;
+        if (!token) throw new Error("カドコミ未返回匿名凭据");
+        this.saveData("token", token);
+        return token;
+      })().finally(() => { this.refreshing = null; });
+    }
+    return this.refreshing;
   }
 
-  async request(url, headers, method = "GET", data) {
-    let response;
-    if (method === "GET") {
-      response = await Network.get(url, headers);
-    } else if (method === "POST") {
-      response = await Network.post(url, headers, data);
-    } else {
-      throw new Error(`Unsupported method: ${method}`);
+  async request(url, headers, method = "GET", data, allowRefresh = true) {
+    if (method !== "GET" && method !== "POST") throw new Error("Unsupported method");
+    const response = method === "GET"
+      ? await Network.get(url, headers)
+      : await Network.post(url, headers, data);
+    if (response.status === 204) return response;
+    let body;
+    try { body = JSON.parse(response.body); } catch (_) {
+      throw new Error("カドコミ返回非 JSON 响应，HTTP " + response.status);
     }
-    if (
-      response.status === 204
-    ) {
-      return response;
-    }
-    response = JSON.parse(response.body);
-    if (
-      response.code === "invalid_request_parameter" ||
-      response.code === "free_daily_reward_quota_exceeded" ||
-      response.code === "unauthorized"
-    ) {
+    if (allowRefresh && (response.status === 401 || body.code === "unauthorized")) {
       await this.refreshToken();
-      if (method === "GET") {
-        response = await Network.get(url, this.headers);
-      } else if (method === "POST") {
-        response = await Network.post(url, this.headers, data);
-      } else {
-        throw new Error(`Unsupported method: ${method}`);
-      }
-      if (
-        response.status === 204
-      ) {
-        return response;
-      }
-      response = JSON.parse(response.body);
+      return this.request(url, this.headers, method, data, false);
     }
-    return response;
+    if (response.status >= 400 || ["invalid_request_parameter", "free_daily_reward_quota_exceeded", "unauthorized"].includes(body.code)) {
+      throw new Error("カドコミ HTTP " + response.status + " " + (body.code || ""));
+    }
+    return body;
   }
 
-  async init() {
-    const itunes_api = "https://itunes.apple.com/lookup?bundleId=jp.co.bookwalker.cwapp.ios&country=jp";
+  init() {
+    // The host starts init asynchronously. Share it with immediate reader requests.
+    return this.ready().catch(() => {});
+  }
 
-    const resp = await Network.get(itunes_api);
-
-    if (resp.status == 200) {
-      const response = JSON.parse(resp.body);
-      this.latestVersion = response.version;
+  ready() {
+    if (!this.starting) {
+      this.starting = (async () => {
+        try {
+          const res = await Network.get("https://itunes.apple.com/lookup?bundleId=jp.co.bookwalker.cwapp.ios&country=jp");
+          if (res.status === 200) this.latestVersion = JSON.parse(res.body).results?.[0]?.version || this.latestVersion;
+        } catch (_) { /* Keep the bundled version if the store is unavailable. */ }
+        if (!this.loadData("token")) await this.refreshToken();
+      })().catch(error => {
+        this.starting = null;
+        throw error;
+      });
     }
-
-    try {
-      await this.refreshToken();
-    } catch (_) {
-      // The anonymous token service may be temporarily unavailable.
-      // Defer the failure until a request actually needs authentication.
-    }
+    return this.starting;
   }
 
   explore = [
@@ -98,10 +89,8 @@ class ComicWalker extends ComicSource {
       title: "カドコミ",
       type: "singlePageWithMultiPart",
       load: async () => {
-        const res = await this.request(
-          `${this.api_base}/v2/screens/home`,
-          this.headers,
-        );
+        await this.ready();
+        const res = await this.request(this.api_base + "/v2/screens/home", this.headers);
 
         const result = {};
 
@@ -155,8 +144,9 @@ class ComicWalker extends ComicSource {
 
   search = {
     load: async (keyword, _, page) => {
+      await this.ready();
       const res = await this.request(
-        `${this.api_base}/v1/search/comics?keyword=${keyword}&limit=20&offset=${
+        `${this.api_base}/v1/search/comics?keyword=${encodeURIComponent(keyword)}&limit=20&offset=${
           (page - 1) * 20
         }`,
         this.headers,
@@ -188,6 +178,7 @@ class ComicWalker extends ComicSource {
 
   comic = {
     loadInfo: async (id) => {
+      await this.ready();
       const res = await this.request(
         `${this.api_base}/v2/screens/comics/${id}`,
         this.headers,
@@ -229,14 +220,8 @@ class ComicWalker extends ComicSource {
 
       const chapters = new Map();
       for (const ep of episodes.resources) {
-        let canRent = false;
-        const plans = (ep.plans || []).filter((plan) =>
-      plan.type !== "paid"
-        );
-        if (Array.isArray(plans) && plans.length > 0) {
-      canRent = true;
-        }
-        const title = canRent ? ep.title : `❌ ${ep.title}`;
+        const free = ep.plans?.some(plan => plan.type === "free");
+        const title = free ? ep.title : "🔒 " + ep.title;
         chapters.set(ep.id, title);
       }
 
@@ -254,30 +239,13 @@ class ComicWalker extends ComicSource {
     },
 
     loadEp: async (comicId, epId) => {
+      await this.ready();
       let detail = await this.request(
         `${this.api_base}/v1/episodes/${epId}`,
         this.headers,
       );
-      const plans = (detail.plans || []).filter((plan) =>
-        // plan.type !== "daily_video_free" &&
-        plan.type !== "paid"
-      );
-      if (
-        !Array.isArray(plans) ||
-        plans.length === 0
-      ) {
-        throw new Error("No available rental plans after filtering");
-      }
-      console.log(plans);
-      const freePlan = plans.find((plan) => plan.type === "free");
-      if (!freePlan) {
-        const plan = plans[randomInt(0, plans.length - 1)];
-        await this.request(
-          `${this.api_base}/v1/users/me/rental_episodes`,
-          this.headers,
-          "POST",
-          { episode_id: epId, reading_method: plan.type },
-        );
+      if (!detail.plans?.some(plan => plan.type === "free")) {
+        throw new Error("此章节暂未开放免费阅读");
       }
       let res = await this.request(
         `${this.api_base}/v1/screens/comics/${comicId}/episodes/${epId}/viewer`,

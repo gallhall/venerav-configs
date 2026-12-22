@@ -4,7 +4,7 @@ English | [简体中文](README.zh-CN.md)
 
 Source list of [venera-v](https://github.com/gallhall/venera-v).
 
-This is a fork of [venera-configs](https://github.com/venera-app/venera-configs). It has every source of venera, merged from there every day, plus the sources of venera-v below.
+This is a fork of [venera-configs](https://github.com/venera-app/venera-configs). Daily sync imports indexed upstream scripts and preserves local changes, including the sources below. See `scripts/upstream.json` for pinned sources and the last upstream revision.
 
 ## Use it
 

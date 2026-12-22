@@ -3,11 +3,11 @@ class Picacg extends ComicSource {
 
     key = "picacg"
 
-    version = "1.0.6"
+    version = "1.0.7"
 
     minAppVersion = "1.0.0"
 
-    url = "https://cdn.jsdelivr.net/gh/venera-app/venera-configs@main/picacg.js"
+    url = "https://cdn.jsdelivr.net/gh/gallhall/venerav-configs@main/picacg.js"
 
     static defaultApiUrl = "https://picaapi.picacomic.com"
 
@@ -88,7 +88,17 @@ class Picacg extends ComicSource {
         registerWebsite: "https://manhuabika.com/pregister/?"
     }
 
+    likeCount(comic) {
+        // Some responses retain a zero placeholder alongside the actual total.
+        const counts = [comic.totalLikes, comic.likesCount]
+            .filter(value => typeof value === 'number' ||
+                (typeof value === 'string' && /^\d+$/.test(value)))
+            .map(Number).filter(value => Number.isSafeInteger(value) && value >= 0);
+        return counts.find(value => value > 0) ?? counts[0] ?? null;
+    }
+
     parseComic(comic) {
+        const likes = this.likeCount(comic)
         let tags = []
         tags.push(...(comic.tags ?? []))
         tags.push(...(comic.categories ?? []))
@@ -98,7 +108,7 @@ class Picacg extends ComicSource {
             subTitle: comic.author,
             cover: comic.thumb.fileServer + '/static/' + comic.thumb.path,
             tags: tags,
-            description: `${comic.totalLikes ?? comic.likesCount} likes`,
+            description: likes == null ? "" : `${likes} likes`,
             maxPage: comic.pagesCount,
         })
     }
@@ -547,8 +557,9 @@ class Picacg extends ComicSource {
                 if (e === 'Invalid status code: 401') {
                     await this.account.reLogin();
                     [info, eps, related] = await Promise.all([infoLoader(), epsLoader(), relatedLoader()]);
+                } else {
+                    throw e
                 }
-                throw e
             }
             let tags = {}
             if(info.author) {
@@ -573,7 +584,7 @@ class Picacg extends ComicSource {
                 isLiked: info.isLiked ?? false,
                 recommend: related,
                 commentCount: info.commentsCount,
-                likesCount: info.likesCount,
+                likesCount: this.likeCount(info),
                 uploader: info._creator.name,
                 updateTime: formattedDate,
                 maxPage: info.pagesCount,

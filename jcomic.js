@@ -126,11 +126,11 @@ class JComic extends ComicSource {
   name = "jcomic.net";
   key = "jcomic";
 
-  version = "1.0.0";
+  version = "1.0.1";
   minAppVersion = "1.4.6";
 
   url =
-    "https://cdn.jsdelivr.net/gh/venera-app/venera-configs@main/jcomic.js";
+    "https://cdn.jsdelivr.net/gh/gallhall/venerav-configs@main/jcomic.js";
 
   currentComic = null;
 
@@ -452,7 +452,10 @@ class JComic extends ComicSource {
 
       const doc = new HtmlDocument(resp.body);
       const imgs = doc.querySelectorAll("img.comic-thumb");
-      const images = Array.from(imgs).map((img) => img.attributes["src"]);
+      const images = Array.from(imgs)
+        .map(img => img.attributes["data-src"] || img.attributes["src"])
+        .filter(url => typeof url === "string" && url.trim().length > 0);
+      if (!images.length) throw new Error("章节没有可用图片");
 
       return { images };
     },

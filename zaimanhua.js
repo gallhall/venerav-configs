@@ -2,10 +2,10 @@ class Zaimanhua extends ComicSource {
   // 基础信息
   name = "再漫画";
   key = "zaimanhua";
-  version = "1.0.2";
+  version = "1.0.3";
   minAppVersion = "1.0.0";
   url =
-    "https://cdn.jsdelivr.net/gh/venera-app/venera-configs@main/zaimanhua.js";
+    "https://cdn.jsdelivr.net/gh/gallhall/venerav-configs@main/zaimanhua.js";
 
   // 初始化请求头
   init() {
@@ -349,8 +349,9 @@ class Zaimanhua extends ComicSource {
           this.buildUrl(`comic/detail/${id}?channel=android`),
           this.headers
         ),
-        getFavoriteStatus.bind(this)(id),
+        this.isLogged ? getFavoriteStatus(id).catch(() => null) : false,
       ]);
+      this.checkResponseStatus(results[0]);
       const response = JSON.parse(results[0].body);
       if (response.errno !== 0) throw new Error(response.errmsg || "加载失败");
       const data = response.data.data;
@@ -373,14 +374,14 @@ class Zaimanhua extends ComicSource {
       }
       // 分类标签
       const { authors, status, types } = data;
-      const tagMapper = (arr) => arr.map((t) => t.tag_name);
+      const tagMapper = (arr) => (arr || []).map((t) => t.tag_name).filter(Boolean);
       return {
         title: data.title,
         cover: data.cover,
         description: data.description,
         tags: {
           "作者": tagMapper(authors),
-          "状态": [...tagMapper(status), data.last_update_chapter_name],
+          "状态": [...tagMapper(status), data.last_update_chapter_name].filter(Boolean),
           "标签": tagMapper(types),
         },
         updateTime: this.formatTimestamp(data.last_updatetime),
@@ -395,7 +396,7 @@ class Zaimanhua extends ComicSource {
         this.headers
       );
       const data = JSON.parse(res.body).data.data;
-      return { images: data.page_url_hd || data.page_url };
+      return { images: data.page_url_hd?.length ? data.page_url_hd : data.page_url };
     },
     
     loadComments: async (comicId, subId, page, replyTo) => {

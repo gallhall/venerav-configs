@@ -57,14 +57,14 @@ function assertSiteAccessible(res, url) {
   const body = String(res.body || "");
   if (
     Number(res.status) === 403 &&
-    /the\s+region\s+has\s+been\s+denied/i.test(body)
+    /region.{0,80}denied/i.test(body.replace(/<[^>]*>/g, " ").replace(/\s+/g, " "))
   ) {
     throw new Error(
       `爱看漫拒绝了当前地区的访问（403）。请在漫画源设置中填写本机可直接访问的官方域名；Cookie 或 User-Agent 无法解除地区封锁。地址：${url}`
     );
   }
   if (Number(res.status) === 403) {
-    throw new Error(`爱看漫反爬校验未通过（403）：${url}`);
+    throw new Error(`爱看漫拒绝访问（403），请检查地区限制或站点验证：${url}`);
   }
   if (res.status && (Number(res.status) < 200 || Number(res.status) >= 400)) {
     throw new Error(`爱看漫请求失败（HTTP ${res.status}）：${url}`);
@@ -713,9 +713,9 @@ class Ikm extends ComicSource {
   // 基础配置
   name = "爱看漫";
   key = "ikmmh";
-  version = "1.0.6";
+  version = "1.0.7";
   minAppVersion = "1.0.0";
-  url = "https://cdn.jsdelivr.net/gh/venera-app/venera-configs@main/ikmmh.js";
+  url = "https://cdn.jsdelivr.net/gh/gallhall/venerav-configs@main/ikmmh.js";
   // 常量定义
   static baseUrl = "https://www.ikmmh.com";
   static Mobile_UA = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.5 Mobile/15E148 Safari/604.1";
@@ -807,6 +807,7 @@ class Ikm extends ComicSource {
       load: async () => {
         try {
           let res = await Network.get(`${Ikm.baseUrl}/`, Ikm.webHeaders);
+          assertSiteAccessible(res, Ikm.baseUrl);
           if (res.status !== 200)
             throw new Error(`加载探索页面失败，状态码：${res.status}`);
 
@@ -1040,6 +1041,7 @@ class Ikm extends ComicSource {
           );
         }
 
+        assertSiteAccessible(res, Ikm.baseUrl);
         let document = new HtmlDocument(res.body);
         return {
           comics: document.querySelectorAll("li.comic-item").map((e) => ({
