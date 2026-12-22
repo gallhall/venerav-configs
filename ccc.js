@@ -178,6 +178,62 @@ class CCC extends ComicSource {
     }
 
     // explore page list
+    webRoot = "https://www.creative-comic.tw/zh";
+
+    async webDocument(path) {
+        const res = await Network.get(this.webRoot + path);
+        if (res.status !== 200) throw new Error("官网访问失败，HTTP " + res.status);
+        return new HtmlDocument(res.body);
+    }
+
+    async webCatalog(keyword = "") {
+        const doc = await this.webDocument("");
+        const items = new Map();
+        for (const link of doc.querySelectorAll('a[href*="/comics/"]')) {
+            const id = link.attributes.href.match(/\/comics\/(\d+)\/?(?:[?#]|$)/)?.[1];
+            if (!id || items.has(id)) continue;
+            const img = link.querySelector("img")?.attributes;
+            const title = img?.alt?.trim() || link.attributes["aria-label"]?.match(/《(.+?)》/)?.[1];
+            const cover = img?.src || img?.["data-src"];
+            if (!title || !cover) continue;
+            items.set(id, new Comic({id: "web_" + id, title, cover,
+                subtitle: "仅官网首页 · 浏览器阅读", tags: []}));
+        }
+        if (!items.size) throw new Error("官网没有可识别的作品");
+        const query = keyword.trim().toLowerCase();
+        return [...items.values()].filter(item => item.title.toLowerCase().includes(query));
+    }
+
+    webPath(id) {
+        if (!/^\d+$/.test(id)) throw new Error("作品编号无效");
+        return "/comics/" + id;
+    }
+
+    async webDetails(id) {
+        const path = this.webPath(id);
+        const doc = await this.webDocument(path);
+        const meta = key => doc.querySelector('meta[property="og:' + key + '"]')?.attributes.content || "";
+        const title = doc.querySelector(".chapter-list")?.attributes["data-comic-title"] || meta("title");
+        if (!title) throw new Error("官网没有返回作品详情");
+        const chapters = new Map();
+        if (!chapters.size) chapters.set("web_home", "在官网查看章节");
+        return new ComicDetails({title, cover: meta("image"), tags: {}, chapters,
+            description: "接口暂不可用，当前仅支持浏览器阅读。\n" + meta("description"),
+            url: this.webRoot + path});
+    }
+
+    openWebChapter(id, ep) {
+        const url = this.webRoot + this.webPath(id);
+        if (ep !== "web_home") {
+            throw new Error("章节编号无效");
+        }
+        UI.showDialog("官网阅读", "当前章节需要在浏览器中阅读，是否打开官网？", [
+            {text: "取消", callback: () => {}},
+            {text: "打开官网", callback: () => UI.launchUrl(url)},
+        ]);
+        return {images: []};
+    }
+
     explore = [
         {
             // title of the page.
@@ -198,6 +254,9 @@ class CCC extends ComicSource {
             load: async () => {
                 const res = await Network.get(`${this.apiUrl}/public/home_v2`, await this.getApiHeaders());
                 const result = {};
+                if (res.status === 403 || res.status >= 500) {
+                    return {"官网首页 · 浏览器阅读": await this.webCatalog()};
+                }
                 const jsonData = this.readData(res);
                 let curTitle = null;
                 for (let data of jsonData["templates"]) {
@@ -310,27 +369,32 @@ class CCC extends ComicSource {
          * @returns {Promise<{comics: Comic[], maxPage: number}>}
          */
         load: async (keyword, options, page) => {
-            options[0] = "&sort_by=" + options[0];
-            if (options[1]) {
-                options[1] = "&type=" + options[1];
+            try {
+                options[0] = "&sort_by=" + options[0];
+                if (options[1]) {
+                    options[1] = "&type=" + options[1];
+                }
+                if (options[2]) {
+                    options[2] = "&serial=" + options[2];
+                }
+                if (options[3]) {
+                    options[3] = "&updated_at=" + options[3];
+                }
+                if (options[4]) {
+                    options[4] = "&literature_form=" + options[4];
+                }
+                if (options[5]) {
+                    options[5] = "&comic_type=" + options[5];
+                }
+                if (options[6]) {
+                    options[6] = "&publisher=" + options[6];
+                }
+                const url = `https://api.creative-comic.tw/book?page=${page}&rows_per_page=20&keyword=${keyword}&class=2${options.join("")}`;
+                return await this.parseComics(url);
+            } catch (error) {
+                if (!/HTTP (400|403|5\d\d)/.test(String(error))) throw error;
+                return {comics: page > 1 ? [] : await this.webCatalog(keyword), maxPage: 1};
             }
-            if (options[2]) {
-                options[2] = "&serial=" + options[2];
-            }
-            if (options[3]) {
-                options[3] = "&updated_at=" + options[3];
-            }
-            if (options[4]) {
-                options[4] = "&literature_form=" + options[4];
-            }
-            if (options[5]) {
-                options[5] = "&comic_type=" + options[5];
-            }
-            if (options[6]) {
-                options[6] = "&publisher=" + options[6];
-            }
-            const url = `https://api.creative-comic.tw/book?page=${page}&rows_per_page=20&keyword=${keyword}&class=2${options.join("")}`;
-            return await this.parseComics(url);
         },
 
         // provide options for search
@@ -533,6 +597,7 @@ class CCC extends ComicSource {
          * @returns {Promise<ComicDetails>}
          */
         loadInfo: async (id) => {
+            if (id.startsWith("web_")) return this.webDetails(id.slice(4));
             const res = await Network.get(`${this.apiUrl}/book/${id}/info`, await this.getApiHeaders());
             const jsonData = this.readData(res);
             const authors = [];
@@ -598,6 +663,7 @@ class CCC extends ComicSource {
          * @returns {Promise<{images: string[]}>}
          */
         loadEp: async (comicId, epId) => {
+            if (comicId.startsWith("web_")) return this.openWebChapter(comicId.slice(4), epId);
             const res = await Network.get(`${this.apiUrl}/book/chapter/${epId}`, await this.getApiHeaders());
             if (res.status == 403) {
                 UI.showDialog("提示", "該章節需付費后閲讀", [

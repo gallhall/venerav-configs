@@ -81,15 +81,83 @@ class ComicWalker extends ComicSource {
     }
   }
 
+  webRoot = "https://comic-walker.com";
+
+  async webDocument(path) {
+    const res = await Network.get(this.webRoot + path);
+    if (res.status !== 200) throw new Error("官网访问失败，HTTP " + res.status);
+    return new HtmlDocument(res.body);
+  }
+
+  async webCatalog(keyword = "") {
+    const doc = await this.webDocument("");
+    const items = new Map();
+    for (const link of doc.querySelectorAll('a[href*="/detail/"]')) {
+      const id = link.attributes.href.match(/\/detail\/(KC_\d+_S)(?:\/episodes\/|\/?(?:[?#]|$))/)?.[1];
+      if (!id || items.has(id)) continue;
+      const img = link.querySelector("img")?.attributes;
+      const title = img?.alt?.trim() || link.attributes["aria-label"]?.match(/《(.+?)》/)?.[1];
+      const cover = img?.src || img?.["data-src"];
+      if (!title || !cover) continue;
+      items.set(id, new Comic({id: "web_" + id, title, cover,
+        subtitle: "仅官网首页 · 浏览器阅读", tags: []}));
+    }
+    if (!items.size) throw new Error("官网没有可识别的作品");
+    const query = keyword.trim().toLowerCase();
+    return [...items.values()].filter(item => item.title.toLowerCase().includes(query));
+  }
+
+  webPath(id) {
+    if (!/^KC_\d+_S$/.test(id)) throw new Error("作品编号无效");
+    return "/detail/" + id;
+  }
+
+  async webDetails(id) {
+    const path = this.webPath(id);
+    const doc = await this.webDocument(path);
+    const meta = key => doc.querySelector('meta[property="og:' + key + '"]')?.attributes.content || "";
+    const title = meta("title");
+    if (!title) throw new Error("官网没有返回作品详情");
+    const chapters = new Map();
+    for (const link of doc.querySelectorAll('a[href*="/episodes/"]')) {
+      const href = link.attributes.href || "";
+      if (!href.startsWith("/detail/" + id + "/episodes/")) continue;
+      const ep = href.match(/\/episodes\/(KC_\d+_E)(?:[?#]|$)/)?.[1];
+      if (ep) chapters.set("web_" + ep, link.text.trim().slice(0, 80) || "官网阅读");
+    }
+    if (!chapters.size) chapters.set("web_home", "在官网查看章节");
+    return new ComicDetails({title, cover: meta("image"), tags: {}, chapters,
+      description: "接口暂不可用，当前仅支持浏览器阅读。\n" + meta("description"),
+      url: this.webRoot + path});
+  }
+
+  openWebChapter(id, ep) {
+    let url = this.webRoot + this.webPath(id);
+    if (ep !== "web_home") {
+      if (!/^web_KC_\d+_E$/.test(ep)) throw new Error("章节编号无效");
+      url += "/episodes/" + ep.slice(4);
+    }
+    UI.showDialog("官网阅读", "当前章节需要在浏览器中阅读，是否打开官网？", [
+      {text: "取消", callback: () => {}},
+      {text: "打开官网", callback: () => UI.launchUrl(url)},
+    ]);
+    return {images: []};
+  }
+
   explore = [
     {
       title: "カドコミ",
       type: "singlePageWithMultiPart",
       load: async () => {
-        const res = await this.request(
-          `${this.api_base}/v2/screens/home`,
-          this.headers,
-        );
+        let res;
+        try {
+          res = await this.request(
+            this.api_base + "/v2/screens/home", this.headers,
+          );
+        } catch (error) {
+          if (!/HTTP (400|403|5\d\d)/.test(String(error))) throw error;
+          return {"官网首页 · 浏览器阅读": await this.webCatalog()};
+        }
 
         const result = {};
 
@@ -143,39 +211,45 @@ class ComicWalker extends ComicSource {
 
   search = {
     load: async (keyword, _, page) => {
-      const res = await this.request(
-        `${this.api_base}/v1/search/comics?keyword=${keyword}&limit=20&offset=${
-          (page - 1) * 20
-        }`,
-        this.headers,
-      );
+      try {
+        const res = await this.request(
+          `${this.api_base}/v1/search/comics?keyword=${keyword}&limit=20&offset=${
+            (page - 1) * 20
+          }`,
+          this.headers,
+        );
 
-      const comics = res.resources.map((item) =>
-        new Comic({
-          id: item.id,
-          title: item.title,
-          cover: item.thumbnail_1x1 || "",
-          tags: [
-            ...(item.authors?.map((a) => a.name) || []),
-            ...(item.comic_labels?.map((l) => l.name) || []),
-          ],
-        })
-      );
-      const pageInfo = {
-        hasNextPage: res.resources.length === 20,
-        endCursor: null,
-      };
+        const comics = res.resources.map((item) =>
+          new Comic({
+            id: item.id,
+            title: item.title,
+            cover: item.thumbnail_1x1 || "",
+            tags: [
+              ...(item.authors?.map((a) => a.name) || []),
+              ...(item.comic_labels?.map((l) => l.name) || []),
+            ],
+          })
+        );
+        const pageInfo = {
+          hasNextPage: res.resources.length === 20,
+          endCursor: null,
+        };
 
-      return {
-        comics,
-        maxPage: pageInfo.hasNextPage ? (page || 1) + 1 : (page || 1),
-        endCursor: pageInfo.endCursor,
-      };
+        return {
+          comics,
+          maxPage: pageInfo.hasNextPage ? (page || 1) + 1 : (page || 1),
+          endCursor: pageInfo.endCursor,
+        };
+      } catch (error) {
+        if (!/HTTP (400|403|5\d\d)/.test(String(error))) throw error;
+        return {comics: page > 1 ? [] : await this.webCatalog(keyword), maxPage: 1};
+      }
     },
   };
 
   comic = {
     loadInfo: async (id) => {
+      if (id.startsWith("web_")) return this.webDetails(id.slice(4));
       const res = await this.request(
         `${this.api_base}/v2/screens/comics/${id}`,
         this.headers,
@@ -242,6 +316,7 @@ class ComicWalker extends ComicSource {
     },
 
     loadEp: async (comicId, epId) => {
+      if (comicId.startsWith("web_")) return this.openWebChapter(comicId.slice(4), epId);
       let detail = await this.request(
         `${this.api_base}/v1/episodes/${epId}`,
         this.headers,

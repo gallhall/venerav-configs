@@ -17,6 +17,13 @@ class MangaDex extends ComicSource {
 
     comicsPerPage = 20
 
+    publicApi(url) {
+        return fetch(url, {headers: {
+            'User-Agent': 'Venera-V/' + APP.version + ' (https://github.com/gallhall/venera-v)',
+            'Accept': 'application/json'
+        }})
+    }
+
     async readApi(response) {
         const text = await response.text()
         if (text.trim().startsWith('<')) {
@@ -112,7 +119,7 @@ class MangaDex extends ComicSource {
             if (page && page > 1) {
                 popularUrl += `&offset=${(page - 1) * this.comicsPerPage}`
             }
-            let res = await fetch(popularUrl)
+            let res = await this.publicApi(popularUrl)
             let data = await this.readApi(res)
             let total = data['total']
             let maxPage = Math.ceil(total / this.comicsPerPage)
@@ -136,7 +143,7 @@ class MangaDex extends ComicSource {
             if (page && page > 1) {
                 recentUrl += `&offset=${(page - 1) * this.comicsPerPage}`
             }
-            let res = await fetch(recentUrl)
+            let res = await this.publicApi(recentUrl)
             let data = await this.readApi(res)
             let total = data['total']
             let maxPage = Math.ceil(total / this.comicsPerPage)
@@ -162,7 +169,7 @@ class MangaDex extends ComicSource {
             if (page && page > 1) {
                 updatedUrl += `&offset=${(page - 1) * this.comicsPerPage}`
             }
-            let res = await fetch(updatedUrl)
+            let res = await this.publicApi(updatedUrl)
             let data = await this.readApi(res)
             let total = data['total']
             let maxPage = Math.ceil(total / this.comicsPerPage)
@@ -337,7 +344,7 @@ class MangaDex extends ComicSource {
             }
 
             let url = `https://api.mangadex.org/manga?${params.join("&")}`
-            let res = await fetch(url)
+            let res = await this.publicApi(url)
             if (!res.ok) {
                 throw new Error("Network response was not ok")
             }
@@ -466,7 +473,7 @@ class MangaDex extends ComicSource {
                 if (keyword !== "")
                     url += `&title=${keyword}`
             }
-            let res = await fetch(url)
+            let res = await this.publicApi(url)
             if (!res.ok) {
                 throw new Error("Network response was not ok")
             }
@@ -527,7 +534,7 @@ class MangaDex extends ComicSource {
     /// single comic related
     comic = {
         getComic: async (id) => {
-            let res = await fetch(`https://api.mangadex.org/manga/${id}?includes[]=cover_art&includes[]=artist&includes[]=author`)
+            let res = await this.publicApi(`https://api.mangadex.org/manga/${id}?includes[]=cover_art&includes[]=artist&includes[]=author`)
             if (!res.ok) {
                 throw new Error("Network response was not ok")
             }
@@ -543,7 +550,7 @@ class MangaDex extends ComicSource {
             let latest = null
             while (true) {
                 let url = `https://api.mangadex.org/manga/${id}/feed?limit=500&offset=${offset}&order[chapter]=asc&order[updatedAt]=asc`
-                let res = await fetch(url)
+                let res = await this.publicApi(url)
                 if (!res.ok) {
                     throw new Error("Network response was not ok")
                 }
@@ -601,7 +608,7 @@ class MangaDex extends ComicSource {
             return labels[normalized] || normalized.toUpperCase()
         },
         getStats: async (id) => {
-            let res = await fetch(`https://api.mangadex.org/statistics/manga/${id}`)
+            let res = await this.publicApi(`https://api.mangadex.org/statistics/manga/${id}`)
             if (!res.ok) {
                 throw new Error("Network response was not ok")
             }
@@ -676,7 +683,7 @@ class MangaDex extends ComicSource {
             if (!epId) {
                 throw new Error("No chapter id provided")
             }
-            let res = await fetch(`https://api.mangadex.org/at-home/server/${epId}`)
+            let res = await this.publicApi(`https://api.mangadex.org/at-home/server/${epId}`)
             if (!res.ok) {
                 throw new Error("Network response was not ok")
             }

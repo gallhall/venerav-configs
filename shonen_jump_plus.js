@@ -43,11 +43,81 @@ class ShonenJumpPlus extends ComicSource {
     }
   }
 
+  web = "https://shonenjumpplus.com";
+
+  async publicText(path) {
+    const response = await Network.get(this.web + path);
+    if (response.status !== 200) throw new Error("少年ジャンプ＋官网 HTTP " + response.status);
+    return response.body;
+  }
+
+  async publicList(keyword) {
+    const html = await this.publicText(keyword ? "/search?q=" + encodeURIComponent(keyword) : "/");
+    const doc = new HtmlDocument(html);
+    const cards = keyword ? doc.querySelectorAll("a[test-thumbnail-permalink]") :
+      doc.querySelectorAll(".daily-series-item a[href]");
+    const items = new Map();
+    for (const card of cards) {
+      const ep = card.attributes.href?.match(/\/episode\/(\d+)/)?.[1];
+      const img = card.querySelector("img");
+      const title = card.querySelector(".daily-series-title")?.text.trim() || img?.attributes.alt;
+      if (!title || !ep || items.has(ep)) continue;
+      items.set(ep, new Comic({id: "web_" + ep, title, cover: img?.attributes.src || "",
+        subTitle: card.querySelector(".daily-series-author")?.text.trim() || "", tags: []}));
+    }
+    if (!items.size && !keyword) throw new Error("未找到官网公开连载");
+    return [...items.values()];
+  }
+
+  async publicEpisode(id) {
+    if (!/^\d+$/.test(id)) throw new Error("章节编号无效");
+    const doc = new HtmlDocument(await this.publicText("/episode/" + id));
+    const raw = doc.querySelector("#episode-json")?.attributes["data-value"];
+    if (!raw) throw new Error("该章节未提供公开阅读数据");
+    const product = JSON.parse(raw).readableProduct;
+    if (!product) throw new Error("官网未返回章节内容");
+    return {product, doc};
+  }
+
+  async publicDetails(ep) {
+    const {product, doc} = await this.publicEpisode(ep);
+    const series = product.series || {};
+    const chapters = new Map();
+    const currentFree = product.isPublic && product.pageStructure?.pages?.some(
+      page => page.type === "main" && page.src?.startsWith("https://")
+    );
+    // Use the website's free feed. Keep numeric IDs as strings throughout.
+    const feed = doc.querySelector('link[href*="/rss/series/"]')?.attributes.href;
+    const seriesId = feed?.match(/\/rss\/series\/(\d+)/)?.[1];
+    if (seriesId) {
+      try {
+        const xml = await this.publicText("/rss/series/" + seriesId + "?free_only=1");
+        const items = Array.from(xml.matchAll(/<item>([\s\S]*?)<\/item>/g)).reverse();
+        for (const [, item] of items) {
+          const id = item.match(/<link>https:\/\/shonenjumpplus\.com\/episode\/(\d+)<\/link>/)?.[1];
+          const title = item.match(/<title>(.*?)<\/title>/)?.[1];
+          if (id && title) chapters.set("web_" + id, title.replace(/&amp;/g, "&"));
+        }
+      } catch (error) {
+        if (!currentFree) throw error;
+      }
+    }
+    if (currentFree && !chapters.has("web_" + ep)) {
+      chapters.set("web_" + ep, product.title || series.title);
+    }
+    if (!chapters.size) throw new Error("本作品暂时没有公开章节");
+    const meta = key => doc.querySelector('meta[property="og:' + key + '"]')?.attributes.content || "";
+    return new ComicDetails({title: series.title || product.title, cover: meta("image"),
+      description: meta("description"), tags: {}, chapters, url: this.web + "/episode/" + ep});
+  }
+
   explore = [
     {
       title: "少年ジャンプ＋",
       type: "singlePageWithMultiPart",
       load: async () => {
+        try { return {"官网公开连载": await this.publicList("")}; }
+        catch (_) { /* The original app catalog is still available in some regions. */ }
         await this.ensureAuth();
 
         const response = await this.graphqlRequest("HomeCacheable", {});
@@ -115,6 +185,8 @@ class ShonenJumpPlus extends ComicSource {
 
   search = {
     load: async (keyword, _, page) => {
+      try { return {comics: await this.publicList(keyword), maxPage: 1}; }
+      catch (_) { /* Fall back to the app catalog. */ }
       if (!this.bearerToken || Date.now() > this.tokenExpiry) {
         await this.fetchBearerToken();
       }
@@ -162,6 +234,7 @@ class ShonenJumpPlus extends ComicSource {
 
   comic = {
     loadInfo: async (id) => {
+      if (id.startsWith("web_")) return this.publicDetails(id.slice(4));
       await this.ensureAuth();
       const seriesData = await this.fetchSeriesDetail(id);
       const episodes = await this.fetchEpisodes(id);
@@ -203,6 +276,15 @@ class ShonenJumpPlus extends ComicSource {
     },
 
     loadEp: async (comicId, epId) => {
+      if (comicId.startsWith("web_")) {
+        if (!epId?.startsWith("web_")) throw new Error("章节编号无效");
+        const {product} = await this.publicEpisode(epId.slice(4));
+        const images = (product.pageStructure?.pages || [])
+          .filter(page => page.type === "main" && page.src?.startsWith("https://"))
+          .map(page => page.src);
+        if (!product.isPublic || !images.length) throw new Error("该章节未开放免费阅读");
+        return {images};
+      }
       await this.ensureAuth();
       const episodeId = this.normalizeEpisodeId(epId);
       const episodeData = await this.fetchEpisodePages(episodeId);
@@ -215,7 +297,8 @@ class ShonenJumpPlus extends ComicSource {
       return this.buildImageUrls(episodeData);
     },
 
-    onImageLoad: (url) => {
+    onImageLoad: (url, comicId) => {
+      if (comicId?.startsWith("web_") || !url.includes("?token=")) return {url};
       const [cleanUrl, token] = url.split("?token=");
       return {
         url: cleanUrl,

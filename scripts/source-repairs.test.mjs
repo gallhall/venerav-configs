@@ -4,7 +4,7 @@ import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
 import {plan} from './sync-sources.mjs';
 
-function source(file, name, Network = {}) {
+function source(file, name, Network = {}, globals = {}) {
   const code = readFileSync(new URL('../' + file + '.js', import.meta.url), 'utf8');
   class ComicSource {
     loadData() {}
@@ -13,7 +13,7 @@ function source(file, name, Network = {}) {
   }
   function Record(values) { Object.assign(this, values); }
   return vm.runInNewContext(code + '\nnew ' + name + '()', {
-    ComicSource, Comic: Record, ComicDetails: Record, Network,
+    ComicSource, Comic: Record, ComicDetails: Record, Network, ...globals,
   });
 }
 
@@ -107,3 +107,50 @@ test('Baozi public fallback keeps the configured account origin', async () => {
   await b.publicPage('/comic/test');
   assert.equal(seen[2], 'https://cn.twmanga.com/comic/test');
 });
+
+test('public catalog requests identify Venera-V and ask for JSON', async () => {
+  const md = source('manga_dex', 'MangaDex', {}, {
+    APP: {version: 'test'}, fetch: (_, options) => options.headers,
+  });
+  const headers = await md.publicApi('https://api.mangadex.org/manga');
+  assert.match(headers['User-Agent'], /^Venera-V\/test /);
+  assert.equal(headers.Accept, 'application/json');
+});
+
+test('Jump keeps large episode IDs and only returns public main pages', async () => {
+  const jump = source('shonen_jump_plus', 'ShonenJumpPlus', {}, {randomInt: () => 0});
+  const id = '3269632237310729754';
+  const product = {isPublic: true, pageStructure: {pages: [
+    {type: 'main', src: 'https://example.org/page'},
+    {type: 'ad', src: 'https://example.org/banner'},
+  ]}};
+  jump.publicEpisode = async ep => {
+    assert.equal(ep, id);
+    return {product};
+  };
+  const pages = await jump.comic.loadEp('web_1', 'web_' + id);
+  assert.deepEqual([...pages.images], ['https://example.org/page']);
+  product.isPublic = false;
+  await assert.rejects(jump.comic.loadEp('web_1', 'web_' + id), /免费阅读/);
+});
+
+for (const [file, name, comic, ep, url] of [
+  ['ccc', 'CCC', 'web_143', 'web_home', 'https://www.creative-comic.tw/zh/comics/143'],
+  ['comic_walker', 'ComicWalker', 'web_KC_3_S', 'web_KC_7_E',
+    'https://comic-walker.com/detail/KC_3_S/episodes/KC_7_E'],
+]) {
+  test(file + ' web chapters only open the official site after confirmation', async () => {
+    let buttons, opened;
+    const s = source(file, name, {}, {UI: {
+      showDialog: (_, __, actions) => { buttons = actions; },
+      launchUrl: target => { opened = target; },
+    }});
+    await assert.rejects(s.comic.loadEp(comic, '../invalid'), /章节编号/);
+    await assert.rejects(s.comic.loadEp('web_../invalid', ep), /作品编号/);
+    await s.comic.loadEp(comic, ep);
+    buttons[0].callback();
+    assert.equal(opened, undefined);
+    buttons[1].callback();
+    assert.equal(opened, url);
+  });
+}

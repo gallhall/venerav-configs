@@ -8,12 +8,12 @@ class ManWaBa extends ComicSource {
   // unique id of the source
   key = "manwaba";
 
-  version = "1.0.3";
+  version = "1.0.4";
 
   minAppVersion = "1.4.0";
 
   // update url
-  url = "https://cdn.jsdelivr.net/gh/venera-app/venera-configs@main/manwaba.js";
+  url = "https://cdn.jsdelivr.net/gh/gallhall/venerav-configs@main/manwaba.js";
 
   //修改域名不能用问题
   api = "https://mwuu.cc/api";
@@ -369,6 +369,7 @@ class ManWaBa extends ComicSource {
       });
 
       return new ComicDetails({
+        url: "https://mwuu.cc/comic/" + encodeURIComponent(id),
         title: data.title.toString(),
         subTitle: data.author.toString(),
         cover: data.cover,
