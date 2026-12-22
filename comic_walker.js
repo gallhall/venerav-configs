@@ -1,7 +1,7 @@
 class ComicWalker extends ComicSource {
   name = "カドコミ";
   key = "comic_walker";
-  version = "1.0.1";
+  version = "1.0.2";
   minAppVersion = "1.6.0";
   url =
     "https://cdn.jsdelivr.net/gh/venera-app/venera-configs@main/comic_walker.js";
@@ -27,52 +27,40 @@ class ComicWalker extends ComicSource {
   }
 
   async refreshToken() {
-    const res = await this.request(
-      `${this.api_base}/v1/users`,
-      this.headers,
-      "POST",
-    );
-
-    this.saveData("token", res.resources.access_token);
-    return res.resources.access_token;
+    if (!this.refreshing) {
+      this.refreshing = (async () => {
+        const headers = this.headers;
+        delete headers.Authorization;
+        const res = await this.request(
+          this.api_base + "/v1/users", headers, "POST", undefined, false,
+        );
+        const token = res?.resources?.access_token;
+        if (!token) throw new Error("カドコミ未返回匿名凭据");
+        this.saveData("token", token);
+        return token;
+      })().finally(() => { this.refreshing = null; });
+    }
+    return this.refreshing;
   }
 
-  async request(url, headers, method = "GET", data) {
-    let response;
-    if (method === "GET") {
-      response = await Network.get(url, headers);
-    } else if (method === "POST") {
-      response = await Network.post(url, headers, data);
-    } else {
-      throw new Error(`Unsupported method: ${method}`);
+  async request(url, headers, method = "GET", data, allowRefresh = true) {
+    if (method !== "GET" && method !== "POST") throw new Error("Unsupported method");
+    const response = method === "GET"
+      ? await Network.get(url, headers)
+      : await Network.post(url, headers, data);
+    if (response.status === 204) return response;
+    let body;
+    try { body = JSON.parse(response.body); } catch (_) {
+      throw new Error("カドコミ返回非 JSON 响应，HTTP " + response.status);
     }
-    if (
-      response.status === 204
-    ) {
-      return response;
-    }
-    response = JSON.parse(response.body);
-    if (
-      response.code === "invalid_request_parameter" ||
-      response.code === "free_daily_reward_quota_exceeded" ||
-      response.code === "unauthorized"
-    ) {
+    if (allowRefresh && (response.status === 401 || body.code === "unauthorized")) {
       await this.refreshToken();
-      if (method === "GET") {
-        response = await Network.get(url, this.headers);
-      } else if (method === "POST") {
-        response = await Network.post(url, this.headers, data);
-      } else {
-        throw new Error(`Unsupported method: ${method}`);
-      }
-      if (
-        response.status === 204
-      ) {
-        return response;
-      }
-      response = JSON.parse(response.body);
+      return this.request(url, this.headers, method, data, false);
     }
-    return response;
+    if (response.status >= 400 || ["invalid_request_parameter", "free_daily_reward_quota_exceeded", "unauthorized"].includes(body.code)) {
+      throw new Error("カドコミ HTTP " + response.status + " " + (body.code || ""));
+    }
+    return body;
   }
 
   async init() {
@@ -82,7 +70,7 @@ class ComicWalker extends ComicSource {
 
     if (resp.status == 200) {
       const response = JSON.parse(resp.body);
-      this.latestVersion = response.version;
+      this.latestVersion = response.results?.[0]?.version || this.latestVersion;
     }
 
     try {

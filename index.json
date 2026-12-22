@@ -21,13 +21,13 @@
         "name": "包子漫画",
         "fileName": "baozi.js",
         "key": "baozi",
-        "version": "1.1.6"
+        "version": "1.1.7"
     },
     {
         "name": "Picacg",
         "fileName": "picacg.js",
         "key": "picacg",
-        "version": "1.0.6"
+        "version": "1.0.7"
     },
     {
         "name": "nhentai",
@@ -52,27 +52,27 @@
         "name": "禁漫天堂",
         "fileName": "jm.js",
         "key": "jm",
-        "version": "1.4.0",
+        "version": "1.4.1",
         "description": "禁漫天堂漫畫源, 不能使用時請嘗試切換分流"
     },
     {
         "name": "MangaDex",
         "fileName": "manga_dex.js",
         "key": "manga_dex",
-        "version": "1.2.0",
+        "version": "1.2.1",
         "description": "Forum login and comments are supported."
     },
     {
         "name": "爱看漫",
         "fileName": "ikmmh.js",
         "key": "ikmmh",
-        "version": "1.0.6"
+        "version": "1.0.7"
     },
     {
         "name": "少年ジャンプ＋",
         "fileName": "shonen_jump_plus.js",
         "key": "shonen_jump_plus",
-        "version": "1.1.1"
+        "version": "1.1.2"
     },
     {
         "name": "hitomi.la",
@@ -96,7 +96,7 @@
         "name": "再漫画",
         "fileName": "zaimanhua.js",
         "key": "zaimanhua",
-        "version": "1.0.2"
+        "version": "1.0.3"
     },
     {
         "name": "漫画柜",
@@ -114,31 +114,31 @@
         "name": "Lanraragi",
         "fileName": "lanraragi.js",
         "key": "lanraragi",
-        "version": "1.2.0"
+        "version": "1.2.1"
     },
     {
         "name": "Komga",
         "fileName": "komga.js",
         "key": "komga",
-        "version": "1.0.0"
+        "version": "1.0.1"
     },
     {
         "name": "カドコミ",
         "fileName": "comic_walker.js",
         "key": "comic_walker",
-        "version": "1.0.1"
+        "version": "1.0.2"
     },
     {
         "name": "漫画1234",
         "fileName": "mh1234.js",
         "key": "mh1234",
-        "version": "1.0.0"
+        "version": "1.0.1"
     },
     {
         "name": "CCC追漫台",
         "fileName": "ccc.js",
         "key": "ccc",
-        "version": "1.0.1"
+        "version": "1.0.2"
     },
     {
         "name": "GoDa漫画",
@@ -174,7 +174,7 @@
         "name": "jcomic.net",
         "fileName": "jcomic.js",
         "key": "jcomic",
-        "version": "1.0.0"
+        "version": "1.0.1"
     },
     {
         "name": "热辣漫画",

@@ -8,7 +8,7 @@ class MangaDex extends ComicSource {
     // unique id of the source
     key = "manga_dex"
 
-    version = "1.2.0"
+    version = "1.2.1"
 
     minAppVersion = "1.6.0"
 
@@ -16,6 +16,16 @@ class MangaDex extends ComicSource {
     url = "https://cdn.jsdelivr.net/gh/venera-app/venera-configs@main/manga_dex.js"
 
     comicsPerPage = 20
+
+    async readApi(response) {
+        const text = await response.text()
+        if (text.trim().startsWith('<')) {
+            throw new Error(/Browser verification/i.test(text)
+                ? 'MangaDex 要求浏览器验证，暂时无法读取接口'
+                : 'MangaDex 返回网页，HTTP ' + response.status)
+        }
+        return JSON.parse(text)
+    }
 
     api = {
         parseComic: (data) => {
@@ -103,7 +113,7 @@ class MangaDex extends ComicSource {
                 popularUrl += `&offset=${(page - 1) * this.comicsPerPage}`
             }
             let res = await fetch(popularUrl)
-            let data = await res.json()
+            let data = await this.readApi(res)
             let total = data['total']
             let maxPage = Math.ceil(total / this.comicsPerPage)
             let comics = []
@@ -127,7 +137,7 @@ class MangaDex extends ComicSource {
                 recentUrl += `&offset=${(page - 1) * this.comicsPerPage}`
             }
             let res = await fetch(recentUrl)
-            let data = await res.json()
+            let data = await this.readApi(res)
             let total = data['total']
             let maxPage = Math.ceil(total / this.comicsPerPage)
             let comics = []
@@ -153,7 +163,7 @@ class MangaDex extends ComicSource {
                 updatedUrl += `&offset=${(page - 1) * this.comicsPerPage}`
             }
             let res = await fetch(updatedUrl)
-            let data = await res.json()
+            let data = await this.readApi(res)
             let total = data['total']
             let maxPage = Math.ceil(total / this.comicsPerPage)
             let comics = []
@@ -331,7 +341,7 @@ class MangaDex extends ComicSource {
             if (!res.ok) {
                 throw new Error("Network response was not ok")
             }
-            let data = await res.json()
+            let data = await this.readApi(res)
             let total = data['total'] || 0
             let comics = []
             for (let comic of data['data'] || []) {
@@ -460,7 +470,7 @@ class MangaDex extends ComicSource {
             if (!res.ok) {
                 throw new Error("Network response was not ok")
             }
-            let data = await res.json()
+            let data = await this.readApi(res)
             let total = data['total']
             let maxPage = Math.ceil(total / this.comicsPerPage)
             let comics = []
@@ -521,7 +531,7 @@ class MangaDex extends ComicSource {
             if (!res.ok) {
                 throw new Error("Network response was not ok")
             }
-            let data = await res.json()
+            let data = await this.readApi(res)
             return this.api.parseComic(data['data'])
 
         },
@@ -537,7 +547,7 @@ class MangaDex extends ComicSource {
                 if (!res.ok) {
                     throw new Error("Network response was not ok")
                 }
-                let data = await res.json()
+                let data = await this.readApi(res)
                 for (let chapter of data['data'] || []) {
                 let id = chapter['id']
                 let chapterId = chapter['attributes']['chapter'] ?? "Oneshot"
@@ -595,7 +605,7 @@ class MangaDex extends ComicSource {
             if (!res.ok) {
                 throw new Error("Network response was not ok")
             }
-            let data = await res.json()
+            let data = await this.readApi(res)
             let stats = data['statistics']?.[id] || {}
             let rating = stats['rating'] || {}
             let comments = stats['comments'] || {}
@@ -670,7 +680,7 @@ class MangaDex extends ComicSource {
             if (!res.ok) {
                 throw new Error("Network response was not ok")
             }
-            let data = await res.json()
+            let data = await this.readApi(res)
             let images = []
             this.imageFallbacks = this.imageFallbacks || {}
             let baseUrl = data['baseUrl'] || 'https://uploads.mangadex.org'

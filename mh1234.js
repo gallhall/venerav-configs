@@ -5,7 +5,7 @@ class MH1234 extends ComicSource {
     // unique id of the source
     key = "mh1234"
 
-    version = "1.0.0"
+    version = "1.0.1"
 
     minAppVersion = "1.4.0"
 
@@ -25,12 +25,24 @@ class MH1234 extends ComicSource {
     }
 
     // explore page list
+    async getPage(url) {
+        if (this.baseUrl.toLowerCase() === "https://b.amh1234.com") {
+            throw new Error("漫画1234 原域名已停用，请在源设置中填写有效的官方域名");
+        }
+        const res = await Network.get(url);
+        if (/for sale|<title>amh1234[.]com<[/]title>/i.test(res.body.slice(0, 3000))) {
+            throw new Error("漫画1234 域名已出售，请在源设置中填写有效的官方域名");
+        }
+        if (res.status !== 200) throw new Error("漫画1234 HTTP " + res.status);
+        return res;
+    }
+
     explore = [{
         title: "漫画1234",
         type: "singlePageWithMultiPart",
         load: async () => {
             const result = {};
-            const res = await Network.get(this.baseUrl);
+            const res = await this.getPage(this.baseUrl);
             if (res.status !== 200) {
                 throw `Invalid status code: ${res.status}`;
             }
@@ -147,7 +159,7 @@ class MH1234 extends ComicSource {
                 cover: comic.querySelector("img").attributes["src"]
             }));
         }
-        return {comics: comics, maxPage: onePage ? 1 : parseInt(doc.querySelector("#total-page").attributes["value"])};
+        return {comics: comics, maxPage: onePage ? 1 : parseInt(doc.querySelector("#total-page")?.attributes["value"] || "1")};
     }
 
     parseList(doc) {
@@ -166,20 +178,20 @@ class MH1234 extends ComicSource {
     categoryComics = {
         load: async (category, params, options, page) => {
             if (params.endsWith(".html")) {
-                const res = await Network.get(`${this.baseUrl}${params}`);
+                const res = await this.getPage(`${this.baseUrl}${params}`);
                 if (res.status !== 200) {
                     throw `Invalid status code: ${res.status}`;
                 }
                 return this.parseComics(res.body, true);
             } else {
-                const res = await Network.get(`${this.baseUrl}/list/?filter=${params}-${options[0]}-${options[1]}-${options[2]}&sort=${options[3]}&page=${page}`);
+                const res = await this.getPage(`${this.baseUrl}/list/?filter=${params}-${options[0]}-${options[1]}-${options[2]}&sort=${options[3]}&page=${page}`);
                 console.warn(`${this.baseUrl}/list/?filter=${params}-${options[0]}-${options[1]}-${options[2]}&sort=${options[3]}&page=${page}`)
                 if (res.status !== 200) {
                     throw `Invalid status code: ${res.status}`;
                 }
                 const doc = new HtmlDocument(res.body);
                 return {comics: this.parseList(doc),
-                    maxPage: parseInt(doc.querySelector("#total-page").attributes["value"])};
+                    maxPage: parseInt(doc.querySelector("#total-page")?.attributes["value"] || "1")};
             }
         },
         optionLoader: async (category, params) => {
@@ -231,7 +243,7 @@ class MH1234 extends ComicSource {
     /// search related
     search = {
         load: async (keyword, options, page) => {
-            const res = await Network.get(`${this.baseUrl}/search/?keywords=${keyword}&sort=${options[0]}&page=${page}`);
+            const res = await this.getPage(`${this.baseUrl}/search/?keywords=${keyword}&sort=${options[0]}&page=${page}`);
             if (res.status !== 200) {
                 throw `Invalid status code: ${res.status}`;
             }
@@ -257,7 +269,7 @@ class MH1234 extends ComicSource {
     /// single comic related
     comic = {
         loadInfo: async (id) => {
-            const res = await Network.get(`${this.baseUrl}/comic/${id}.html`);
+            const res = await this.getPage(`${this.baseUrl}/comic/${id}.html`);
             if (res.status !== 200) {
                 throw `Invalid status code: ${res.status}`;
             }
@@ -298,7 +310,7 @@ class MH1234 extends ComicSource {
 
         loadEp: async (comicId, epId) => {
             const ids = epId.split("_");
-            const res = await Network.get(`${this.baseUrl}/comic/${ids[0]}/${ids[1]}.html`);
+            const res = await this.getPage(`${this.baseUrl}/comic/${ids[0]}/${ids[1]}.html`);
             if (res.status !== 200) {
                 throw `Invalid status code: ${res.status}`;
             }

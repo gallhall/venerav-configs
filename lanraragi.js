@@ -2,7 +2,7 @@
 class Lanraragi extends ComicSource {
     name = "Lanraragi"
     key = "lanraragi"
-    version = "1.2.0"
+    version = "1.2.1"
     minAppVersion = "1.4.0"
     url = "https://cdn.jsdelivr.net/gh/venera-app/venera-configs@main/lanraragi.js"
 
@@ -181,6 +181,7 @@ class Lanraragi extends ComicSource {
             const add = (k, v) => qp.push(`${encodeURIComponent(k)}=${encodeURIComponent(String(v))}`)
             add('sortby', 'date_added')
             add('order', 'desc')
+            add('groupby_tanks', 'false')
             add('start', String(start))
 
             const url = `${base}/api/search?${qp.join('&')}`
@@ -241,6 +242,7 @@ class Lanraragi extends ComicSource {
             add('category', category || '')
             add('sortby', 'date_added')
             add('order', 'desc')
+            add('groupby_tanks', 'false')
             add('start', String(start))
 
             const url = `${base}/api/search?${qp.join('&')}`
@@ -284,25 +286,28 @@ class Lanraragi extends ComicSource {
             const qp = []
             const add = (k, v) => qp.push(`${encodeURIComponent(k)}=${encodeURIComponent(String(v))}`)
             const pick = (key, def) => {
-                let v = options && (options[key])
-                if (typeof v === 'string') {
-                    const idx = v.indexOf('-');
-                    if (idx > 0) v = v.slice(0, idx)
+                let value = options && options[key]
+                // Older clients JSON-encode single select values.
+                if (typeof value === 'string' && value.startsWith('"')) {
+                    try { value = JSON.parse(value) } catch (_) { return def }
                 }
-                return (v === undefined || v === null || v === '') ? def : v
+                if (typeof value !== 'string') return def
+                const selected = value.split('-')[0]
+                return this.search.optionList[key].options.some(item =>
+                    item.split('-')[0] === selected) ? selected : def
             }
             const sortby = pick(0, 'title')
             const order = pick(1, 'asc')
             const newonly = String(pick(2, 'false'))
             const untaggedonly = String(pick(3, 'false'))
-            const groupby = String(pick(4, 'true'))
 
             add('filter', (keyword || '').trim())
             add('sortby', sortby)
             add('order', order)
             add('newonly', newonly)
             add('untaggedonly', untaggedonly)
-            add('groupby_tanks', groupby)
+            // Group ids (TANK_*) cannot be opened via /api/archives.
+            add('groupby_tanks', 'false')
 
             const searchKey = 'search_start_' + encodeURIComponent(String(keyword || ''))
             let start = 0
@@ -354,7 +359,6 @@ class Lanraragi extends ComicSource {
             { type: "select", options: ["asc-升序","desc-降序"], label: "order", default: "asc" },
             { type: "select", options: ["false-全部","true-仅新"], label: "newonly", default: "false" },
             { type: "select", options: ["false-全部","true-仅未打标签"], label: "untaggedonly", default: "false" },
-            { type: "select", options: ["true-启用","false-禁用"], label: "groupby_tanks", default: "true" }
         ],
         enableTagsSuggestions: false,
     }

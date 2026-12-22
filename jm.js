@@ -7,7 +7,7 @@ class JM extends ComicSource {
     // unique id of the source
     key = "jm"
 
-    version = "1.4.0"
+    version = "1.4.1"
 
     minAppVersion = "1.5.0"
 
@@ -26,6 +26,8 @@ class JM extends ComicSource {
         "www.cdnaspa.cc",
         "www.cdnntr.cc",
     ];
+
+    static apiDomains = JM.fallbackServers;
 
     static imageUrl = "https://cdn-msp.jmapinodeudzn.net"
 
@@ -117,7 +119,12 @@ class JM extends ComicSource {
     }
 
     async init() {
-        if (this.loadSetting('refreshDomainsOnStart')) await this.refreshApiDomains(false)
+        if (this.loadSetting('refreshDomainsOnStart')) {
+            this.domainReady = this.refreshApiDomains(false).catch(() => {
+                JM.apiDomains = JM.fallbackServers
+            })
+            await this.domainReady
+        }
         this.refreshImgUrl(false)
     }
 
@@ -253,6 +260,11 @@ class JM extends ComicSource {
      * @returns {Promise<string>}
      */
     async get(url) {
+        if (this.domainReady) {
+            const path = url.replace(/^https?:[/][/][^/]+/, '')
+            await this.domainReady
+            url = this.baseUrl + path
+        }
         let time = Math.floor(Date.now() / 1000)
         let kJmSecret = "185Hcomic3PAPP7R"
         let res = await Network.get(url, this.getApiHeaders(time))
@@ -276,6 +288,11 @@ class JM extends ComicSource {
     }
 
     async post(url, body) {
+        if (this.domainReady) {
+            const path = url.replace(/^https?:[/][/][^/]+/, '')
+            await this.domainReady
+            url = this.baseUrl + path
+        }
         let time = Math.floor(Date.now() / 1000)
         let kJmSecret = "185Hcomic3PAPP7R"
         let res = await Network.post(url, {

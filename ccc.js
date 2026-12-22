@@ -8,7 +8,7 @@ class CCC extends ComicSource {
     // unique id of the source
     key = "ccc"
 
-    version = "1.0.1"
+    version = "1.0.2"
 
     minAppVersion = "1.6.0"
 
@@ -68,10 +68,17 @@ class CCC extends ComicSource {
         return Convert.decodeBase64(base64Data);
     }
 
+    readData(res) {
+        if (res.status !== 200 || res.body.trim().startsWith("<")) {
+            throw new Error("CCC 追漫台接口无法访问，HTTP " + res.status);
+        }
+        return JSON.parse(res.body).data;
+    }
+
     async parseComics(url) {
         const res = await Network.get(url, await this.getApiHeaders());
         const result = [];
-        const jsonData = JSON.parse(res.body)["data"];
+        const jsonData = this.readData(res);
         for (let c of jsonData["data"]) {
             const tags = [];
             for (let a of c["author"]) {
@@ -191,7 +198,7 @@ class CCC extends ComicSource {
             load: async () => {
                 const res = await Network.get(`${this.apiUrl}/public/home_v2`, await this.getApiHeaders());
                 const result = {};
-                const jsonData = JSON.parse(res.body)["data"];
+                const jsonData = this.readData(res);
                 let curTitle = null;
                 for (let data of jsonData["templates"]) {
                     if ([4, 5].indexOf(data["type"]) != -1) {
@@ -527,7 +534,7 @@ class CCC extends ComicSource {
          */
         loadInfo: async (id) => {
             const res = await Network.get(`${this.apiUrl}/book/${id}/info`, await this.getApiHeaders());
-            const jsonData = JSON.parse(res.body)["data"];
+            const jsonData = this.readData(res);
             const authors = [];
             for (let a of jsonData["author"]) {
                 authors.push(a["name"]);
@@ -537,13 +544,13 @@ class CCC extends ComicSource {
                 tags.push(t["name"]);
             }
             const chapter_res = await Network.get(`${this.apiUrl}/book/${id}/chapter`, await this.getApiHeaders());
-            const chapterData = JSON.parse(chapter_res.body)["data"];
+            const chapterData = this.readData(chapter_res);
             const chapters = {};
             for (let c of chapterData["chapters"]) {
                 chapters[c["id"].toString()] = `${!this.comic.freeRead(c) ? "[付費]" : ""}${c["vol_name"]}-${c["name"]}`;
             }
             const recommend_res = await Network.get(`${this.apiUrl}/book/${id}/recommend`, await this.getApiHeaders());
-            const recommendData = JSON.parse(recommend_res.body)["data"];
+            const recommendData = this.readData(recommend_res);
             const recommends = [];
             for (let r of recommendData["hot"]) {
                 recommends.push({
@@ -607,7 +614,7 @@ class CCC extends ComicSource {
                 ]);
                 return { images: [] };
             }
-            const jsonData = JSON.parse(res.body)["data"];
+            const jsonData = this.readData(res);
             const images = [];
             for (let img of jsonData["chapter"]["proportion"]) {
                 images.push(img["id"].toString());
@@ -625,7 +632,7 @@ class CCC extends ComicSource {
          */
         onImageLoad: async (url, comicId, epId) => {
             const res = await Network.get(`${this.apiUrl}/book/chapter/image/${url}`, await this.getApiHeaders());
-            const encryptedKey = Convert.decodeBase64(JSON.parse(res.body)["data"]["key"]);
+            const encryptedKey = Convert.decodeBase64(this.readData(res)["key"]);
             let token = this.loadData("token");
             if (token == null) {
                 token = "freeforccc2020reading";
@@ -669,7 +676,7 @@ class CCC extends ComicSource {
             const res = await Network.get(`${this.apiUrl}/book/${comicId}/reply?page=${page}&rows_per_page=20&sort_by=created_at&descending=true#${randomInt(0, 999)}`,
                 //使用隨機fragment來强制url重新加載
                 await this.getApiHeaders());
-            const jsonData = JSON.parse(res.body)["data"];
+            const jsonData = this.readData(res);
             let maxPage = 0;
             const comments = [];
             if (replyTo) {

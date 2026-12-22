@@ -1,7 +1,7 @@
 class ShonenJumpPlus extends ComicSource {
   name = "少年ジャンプ＋";
   key = "shonen_jump_plus";
-  version = "1.1.1";
+  version = "1.1.2";
   minAppVersion = "1.2.1";
   url =
     "https://cdn.jsdelivr.net/gh/venera-app/venera-configs@main/shonen_jump_plus.js";
@@ -284,9 +284,13 @@ class ShonenJumpPlus extends ComicSource {
       this.headers,
       "",
     );
+    if (response.status !== 200 || !response.body.trim().startsWith("{")) {
+      throw new Error("少年ジャンプ＋认证接口不可用，HTTP " + response.status);
+    }
     const { access_token, user_account_id } = JSON.parse(
       response.body,
     );
+    if (!access_token) throw new Error("少年ジャンプ＋未返回认证信息");
     this.bearerToken = access_token;
     this.userAccountId = user_account_id;
     this.tokenExpiry = Date.now() + 3600000;
