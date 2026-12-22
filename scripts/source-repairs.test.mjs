@@ -202,3 +202,98 @@ test('CCC native free reader loads page batches once and renews expired sessions
   assert.equal(sessions, 2);
   await assert.rejects(c.comic.loadEp('web_143', 'web_home'), /章节编号/);
 });
+
+test('Ikmmh uses a fresh chapter response header for every batch over HTTP', async t => {
+  const {createServer} = await import('node:http');
+  const calls = [];
+  const server = createServer(async (req, res) => {
+    const chapter = req.url.match(/^\/chapter\/17\/(\d+)\.html$/)?.[1];
+    if (chapter) {
+      res.setHeader('X-MK-CTOK', 'fixture+/' + chapter + '=');
+      return res.end('<html></html>');
+    }
+    if (req.url.startsWith('/pages/')) {
+      res.setHeader('Content-Type', 'image/gif');
+      return res.end(Buffer.from('R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==', 'base64'));
+    }
+    let body = '';
+    for await (const chunk of req) body += chunk;
+    const params = new URLSearchParams(body);
+    const id = params.get('id');
+    const offset = Number(params.get('offset'));
+    if (req.url !== '/api/comic/read/pics' || req.method !== 'POST' ||
+        req.headers.referer !== base + '/chapter/17/' + id + '.html' ||
+        params.get('aid') !== '17' || params.get('limit') !== '10' ||
+        params.get('ctok') !== 'fixture+/' + id + '=') {
+      res.writeHead(403);
+      return res.end('Forbidden');
+    }
+    calls.push(id + ':' + offset);
+    const total = id === '21' ? 23 : 2;
+    const pic = Array.from({length: Math.min(10, total - offset)}, (_, i) =>
+      ({pic: '/pages/' + id + '/' + (i + offset) + '.gif?v=a%2Bb'}));
+    res.end(JSON.stringify({data:{total, pic}}));
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  const base = 'http://127.0.0.1:' + server.address().port;
+  async function request(url, headers, body) {
+    const r = await fetch(url, {method: body ? 'POST' : 'GET', headers, body});
+    return {status:r.status, headers:Object.fromEntries(r.headers), body:await r.text()};
+  }
+  const c = source('ikmmh','Ikm',{
+    get: request,
+    post(url, headers, body, extra) {
+      assert.equal(extra.maskDataInLog, true);
+      return request(url, headers, body);
+    },
+  });
+  c.loadSetting = () => base;
+  c.init();
+  const book = base + '/book/17/';
+  await Promise.all(['21','22'].map(async id => {
+    const chapter = base + '/chapter/17/' + id + '.html';
+    const {images} = await c.comic.loadEp(book, chapter);
+    assert.equal(images.length, id === '21' ? 23 : 2);
+    for (const [i, image] of images.entries()) {
+      const config = c.comic.onImageLoad(image, book, chapter);
+      assert.equal(config.url, base + '/pages/' + id + '/' + i + '.gif?v=a%2Bb');
+      assert.equal(config.headers.Referer, chapter);
+      const r = await fetch(config.url, {headers:config.headers});
+      assert.equal(Buffer.from(await r.arrayBuffer()).subarray(0,6).toString(), 'GIF89a');
+    }
+  }));
+  assert.deepEqual(calls.sort(), ['21:0','21:10','21:20','22:0']);
+});
+
+test('Ikmmh fails closed on a denied chapter or an incomplete second batch', async () => {
+  const book = 'https://www.ikmmh.com/book/17/';
+  const ep = 'https://www.ikmmh.com/chapter/17/21.html';
+  let denied = true, posts = 0;
+  const c = source('ikmmh','Ikm',{
+    get: async () => denied ? {status:403, body:'The region has been denied.'} :
+      {status:200, headers:{'X-Mk-Ctok':'test-only'}, body:'<html></html>'},
+    post: async () => ++posts === 1
+      ? {status:200, body:JSON.stringify({code:1, data:{total:2, pic:[{pic:'/1.jpg'}]}})}
+      : {status:403, body:'Forbidden'},
+  });
+  await assert.rejects(c.comic.loadEp(book, ep), /地区/);
+  denied = false;
+  await assert.rejects(c.comic.loadEp(book, 'https://other.invalid/chapter/17/21.html'), /不一致/);
+  assert.equal(posts, 0);
+  await assert.rejects(c.comic.loadEp(book, ep), /403/);
+  assert.equal(posts, 2);
+});
+
+test('Ikmmh still reads legacy chapters with inline images', async () => {
+  const c = source('ikmmh','Ikm',{
+    get: async () => ({status:200, headers:{}, body:'<html></html>'}),
+  }, {HtmlDocument:class {
+    querySelectorAll(selector) {
+      return selector === '.reader img' ? [1,2,3,4].map(i =>
+        ({attributes:{src:'/pages/' + i + '.jpg'}})) : [];
+    }
+  }});
+  const result = await c.comic.loadEp('https://www.ikmmh.com/book/17/', 'https://www.ikmmh.com/chapter/17/21.html');
+  assert.equal(result.images.length, 4);
+});
