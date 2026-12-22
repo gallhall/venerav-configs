@@ -3,7 +3,7 @@ class Picacg extends ComicSource {
 
     key = "picacg"
 
-    version = "1.0.7"
+    version = "1.0.8"
 
     minAppVersion = "1.0.0"
 
@@ -108,7 +108,7 @@ class Picacg extends ComicSource {
             subTitle: comic.author,
             cover: comic.thumb.fileServer + '/static/' + comic.thumb.path,
             tags: tags,
-            description: likes == null ? "" : `${likes} likes`,
+            description: likes > 0 ? `${likes} likes` : "",
             maxPage: comic.pagesCount,
         })
     }

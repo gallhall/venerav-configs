@@ -31,7 +31,9 @@ test('Picacg list and details agree even with zero placeholders', async () => {
   assert.equal(p.likeCount({likesCount:0}),0);
   assert.equal(p.likeCount({}),null);
   assert.equal(p.parseComic({thumb:{}}).description, '');
-  assert.equal(p.parseComic({thumb:{},totalLikes:0,likesCount:0}).description, '0 likes');
+  assert.equal(p.parseComic({thumb:{},totalLikes:0,likesCount:0}).description, '');
+  assert.equal(p.parseComic({thumb:{},likesCount:0}).description, '');
+  assert.equal(p.parseComic({thumb:{},totalLikes:0}).description, '');
 });
 
 test('anonymous authentication cannot recursively refresh or retry quota errors', async () => {
