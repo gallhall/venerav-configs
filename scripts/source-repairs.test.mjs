@@ -17,58 +17,122 @@ function source(file, name, Network = {}, globals = {}) {
   });
 }
 
-test('Picacg list and details agree even with zero placeholders', async () => {
+test('Picacg uses likesCount including zero and only falls back to totalLikes in details', async () => {
   const comic = {thumb:{}, _creator:{}, updated_at:0, totalLikes:'42', likesCount:0};
-  const p = source('picacg', 'Picacg', {
-    get: async () => ({status:200, body:JSON.stringify({
-      data:{comic, eps:{pages:1, docs:[]}, comics:[]},
-    })}),
-  });
+  const response = async () => ({status:200, body:JSON.stringify({
+    data:{comic, eps:{pages:1, docs:[]}, comics:[]},
+  })});
+  const p = source('picacg', 'Picacg', {get: response, sendRequest: response});
   p.buildHeaders = () => ({});
-  assert.equal(p.parseComic(comic).description, '42 likes');
-  assert.equal((await p.comic.loadInfo('sample')).likesCount, 42);
-  assert.equal(p.likeCount({likesCount:33,totalLikes:0}),33);
+  assert.equal(p.parseComic(comic).description, '0 likes');
+  assert.equal((await p.comic.loadInfo('sample')).likesCount, 0);
+  assert.equal(p.likeCount({likesCount:'33',totalLikes:0}),33);
   assert.equal(p.likeCount({totalLikes:2232,likesCount:12263}),12263);
-  assert.equal(p.likeCount({likesCount:0}),0);
-  assert.equal(p.likeCount({}),null);
-  assert.equal(p.parseComic({thumb:{}}).description, '');
-  assert.equal(p.parseComic({thumb:{},totalLikes:0,likesCount:0}).description, '');
-  assert.equal(p.parseComic({thumb:{},likesCount:0}).description, '');
-  assert.equal(p.parseComic({thumb:{},totalLikes:0}).description, '');
+  assert.equal(p.likeCount({totalLikes:7000,likesCount:12}),12);
+  assert.equal(p.likeCount({totalLikes:7},true),7);
+  for (const likesCount of [-1, null, '', '1.2', undefined, false]) {
+    assert.equal(p.likeCount({likesCount,totalLikes:7}),null);
+  }
+  assert.equal(p.parseComic({thumb:{},totalLikes:0,likesCount:0}).description, '0 likes');
 });
 
-test('Picacg fills missing list likes from details with caching and skips positive counts', async () => {
+test('Picacg returns the entire leaderboard before fetching any details', async () => {
   const fetched = [];
   const p = source('picacg', 'Picacg', {
-    get: async (url) => {
+    sendRequest: async (method, url, headers, body, extra) => {
+      assert.equal(method, 'GET');
+      assert.equal(body, null);
+      assert.equal(extra.maskDataInLog, true);
       fetched.push(url);
-      if (url.endsWith('/comics/missing-ok')) {
-        return {status: 200, body: JSON.stringify({data: {comic: {totalLikes: 88, likesCount: 0}}})};
-      }
-      if (url.endsWith('/comics/missing-zero')) {
-        return {status: 200, body: JSON.stringify({data: {comic: {totalLikes: 0, likesCount: 0}}})};
-      }
-      throw new Error('network failed');
+      if (url.endsWith('/missing')) return {status:503};
+      return {status:200, body:JSON.stringify({data:{comic:{likesCount:5800, totalLikes:5800}}})};
     },
   });
-  Object.defineProperty(p, 'isLogged', {get: () => true});
   p.buildHeaders = () => ({});
-  const list = [
-    {_id: 'already-ok', thumb: {}, totalLikes: 760},
-    {_id: 'missing-ok', thumb: {}, totalLikes: 0, likesCount: 0},
-    {_id: 'missing-zero', thumb: {}, likesCount: 0},
-    {_id: 'missing-fail', thumb: {}, totalLikes: 0},
-  ];
-  const first = await p.parseComics(list);
-  assert.deepEqual(first.map(c => c.description), ['760 likes', '88 likes', '', '']);
-  assert.deepEqual(fetched, [
-    'https://example.invalid/comics/missing-ok',
-    'https://example.invalid/comics/missing-zero',
-    'https://example.invalid/comics/missing-fail',
-  ]);
-  const second = await p.parseComics(list.slice(0, 3));
-  assert.deepEqual(second.map(c => c.description), ['760 likes', '88 likes', '']);
-  assert.equal(fetched.length, 3);
+  p.isLogged = true;
+  p.loadData = () => 'valid';
+  const list = Array.from({length:40}, (_, i) => ({
+    _id: String(i), thumb:{}, totalLikes:i === 39 ? 247 : 0,
+  }));
+  const cards = p.parseComics(list);
+  assert.equal(cards.length,40);
+  assert.ok(cards.every(c => c.description === ''));
+  assert.deepEqual(fetched, []);
+  assert.equal(await p.comic.loadLikes(cards[39].id),5800);
+  assert.deepEqual(fetched,['https://example.invalid/comics/39']);
+  await assert.rejects(p.comic.loadLikes('missing'), /503/);
+});
+
+test('parallel card lookups share one login after a 401', async () => {
+  let logins = 0, token = 'old';
+  const p = source('picacg', 'Picacg', {
+    sendRequest: async (_, url, headers, body, extra) => {
+      assert.equal(extra.cardLookup, true);
+      if (headers.token === 'old') return {status:401};
+      return {status:200, body:JSON.stringify({data:{comic:{likesCount:7}}})};
+    },
+  });
+  p.loadData = () => token;
+  p.buildHeaders = () => ({token});
+  p.isLogged = true;
+  p.account.reLogin = async () => { logins++; await Promise.resolve(); token = 'new'; };
+  assert.deepEqual(await Promise.all(['a','b'].map(id => p.comic.loadLikes(id))), [7,7]);
+  assert.equal(logins, 1);
+});
+
+function cards(login, response) {
+  let token = 'old';
+  const calls = [];
+  const p = source('picacg', 'Picacg', {
+    sendRequest: async (method, url, headers, data, extra) => {
+      calls.push([headers.token, extra.cardLookup, extra.maskDataInLog]);
+      return response(headers.token, url);
+    }
+  });
+  p.isLogged = true;
+  p.buildHeaders = (_, path, value) => ({token:value});
+  p.loadData = key => key === 'token' ? token : ['user','password'];
+  p.account.login = async () => { token = await login(); };
+  return {p, calls};
+}
+
+test('Picacg defers missing counts and shares a single login between cards', async () => {
+  let logins = 0;
+  const {p, calls} = cards(() => { logins++; return 'new'; },
+    token => token === 'old' ? {status:401} :
+      {status:200, body:JSON.stringify({data:{comic:{likesCount:8}}})});
+  assert.equal(p.minAppVersion, '3.7.5');
+  assert.equal(p.parseComics([{thumb:{},_id:'a'}])[0].description, '');
+  assert.equal(calls.length,0);
+  assert.deepEqual(await Promise.all(['a','b'].map(p.comic.loadLikes)), [8,8]);
+  assert.equal(logins,1);
+  assert.deepEqual(calls, ['old','old','new','new'].map(t => [t,true,true]));
+});
+
+test('Picacg reuses fresh login on a late 401 and distinguishes zero from missing', async () => {
+  let finish, logins = 0;
+  const delayed = new Promise(resolve => { finish = resolve; });
+  const {p} = cards(() => { logins++; return 'new'; }, (token,url) => {
+    const slow = url.endsWith('/slow');
+    if (token === 'old') return slow ? delayed : {status:401};
+    return {status:200,body:JSON.stringify({data:{comic:slow ? {} : {likesCount:0}}})};
+  });
+  const pending = p.comic.loadLikes('slow');
+  assert.equal(await p.comic.loadLikes('fast'),0);
+  finish({status:401});
+  assert.equal(await pending,null);
+  assert.equal(logins,1);
+});
+
+test('Picacg stops if login fails or returns an unchanged token', async () => {
+  for (const login of [() => 'old', () => { throw Error('expired'); }]) {
+    const {p,calls} = cards(login, () => ({status:401}));
+    await assert.rejects(p.comic.loadLikes('a'));
+    assert.equal(calls.length,1);
+    p.isLogged = false;
+    assert.equal(await p.comic.loadLikes('b'),null);
+    assert.equal(calls.length,1);
+  }
 });
 
 test('CopyManga refreshAppApi updates default without clobbering setting schema', async () => {
