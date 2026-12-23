@@ -26,6 +26,25 @@ jobs:
       - name: Clone latest venera_cli
         run: git clone --depth 1 https://github.com/venera-app/venera_cli.git /tmp/venera_cli
 
+      - name: Validate against the Venera-V app version
+        working-directory: /tmp/venera_cli
+        run: |
+          curl -fsSL --retry 3 https://raw.githubusercontent.com/gallhall/venera-v/master/pubspec.yaml -o /tmp/venera-pubspec.yaml
+          python3 - <<'PY'
+          import re
+          from pathlib import Path
+          version = re.search(r'^version:\s*(\d+\.\d+\.\d+)(?:\+\d+)?$', Path('/tmp/venera-pubspec.yaml').read_text(), re.M)
+          if not version:
+              raise SystemExit('Cannot determine Venera-V app version')
+          entry = Path('bin/venera.dart')
+          code, changes = re.subn(r"^const apiVersion = '\d+\.\d+\.\d+';$",
+                                  f"const apiVersion = '{version[1]}';", entry.read_text(), flags=re.M)
+          if changes != 1:
+              raise SystemExit('Review upstream CLI app version configuration')
+          entry.write_text(code)
+          print('Checking minAppVersion against Venera-V', version[1])
+          PY
+
       - name: Get venera_cli dependencies
         working-directory: /tmp/venera_cli
         run: dart pub get
