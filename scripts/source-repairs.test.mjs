@@ -13,7 +13,7 @@ function source(file, name, Network = {}, globals = {}) {
   }
   function Record(values) { Object.assign(this, values); }
   return vm.runInNewContext(code + '\nnew ' + name + '()', {
-    ComicSource, Comic: Record, ComicDetails: Record, Network, ...globals,
+    ComicSource, Comic: Record, ComicDetails: Record, Network, appVersion: "3.7.5", ...globals,
   });
 }
 
@@ -54,7 +54,7 @@ test('Picacg returns the entire leaderboard before fetching any details', async 
   const list = Array.from({length:40}, (_, i) => ({
     _id: String(i), thumb:{}, totalLikes:i === 39 ? 247 : 0,
   }));
-  const cards = p.parseComics(list);
+  const cards = await p.parseComics(list);
   assert.equal(cards.length,40);
   assert.ok(cards.every(c => c.description === ''));
   assert.deepEqual(fetched, []);
@@ -101,8 +101,8 @@ test('Picacg defers missing counts and shares a single login between cards', asy
   const {p, calls} = cards(() => { logins++; return 'new'; },
     token => token === 'old' ? {status:401} :
       {status:200, body:JSON.stringify({data:{comic:{likesCount:8}}})});
-  assert.equal(p.minAppVersion, '3.7.5');
-  assert.equal(p.parseComics([{thumb:{},_id:'a'}])[0].description, '');
+  assert.equal(p.minAppVersion, '1.0.0');
+  assert.equal((await p.parseComics([{thumb:{},_id:'a'}]))[0].description, '');
   assert.equal(calls.length,0);
   assert.deepEqual(await Promise.all(['a','b'].map(p.comic.loadLikes)), [8,8]);
   assert.equal(logins,1);
@@ -424,4 +424,74 @@ test('Ikmmh still reads legacy chapters with inline images', async () => {
   }});
   const result = await c.comic.loadEp('https://www.ikmmh.com/book/17/', 'https://www.ikmmh.com/chapter/17/21.html');
   assert.equal(result.images.length, 4);
+});
+
+test('Picacg selects deferred loading by numeric client version', async () => {
+  for (const appVersion of ['3.7.5','3.7.5+1','3.7.10','3.10.0','4.0.0','3.7.4','3.6.9',undefined]) {
+    const p = source('picacg','Picacg',{
+      get: async () => ({status:200, body:JSON.stringify({data:{comics:[{_id:'a', thumb:{}, totalLikes:99}]}})}),
+    }, {appVersion});
+    p.isLogged = true;
+    p.buildHeaders = () => ({});
+    let calls = 0;
+    p.cardLikes = async () => { calls++; return 7; };
+    const {comics} = await p.explore[2].load(1);
+    const legacy = !appVersion || ['3.7.4','3.6.9'].includes(appVersion);
+    assert.equal(calls, legacy ? 1 : 0, appVersion);
+    assert.equal(comics[0].description, legacy ? '7 likes' : '', appVersion);
+    if (!legacy) assert.equal(await p.comic.loadLikes('a'), 7);
+  }
+});
+
+test('Picacg legacy page caps requests, deduplicates and isolates failures', async () => {
+  let active = 0, peak = 0;
+  const calls = [];
+  const p = source('picacg','Picacg',{
+    sendRequest: async (_, url) => {
+      const id = url.split('/').pop();
+      calls.push(id);
+      peak = Math.max(peak, ++active);
+      await new Promise(resolve => setImmediate(resolve));
+      active--;
+      if (id === '2') return {status:503};
+      return {status:200, body:JSON.stringify({data:{comic:{likesCount:Number(id)}}})};
+    },
+  }, {appVersion:'3.7.4'});
+  p.isLogged = true;
+  p.loadData = () => 'valid';
+  p.buildHeaders = () => ({});
+  const list = Array.from({length:14}, (_,i) => ({_id:String(i),thumb:{},totalLikes:999}));
+  const cards = await p.parseComics([{...list[0],likesCount:0},list[1],...list]);
+  assert.equal(peak,3);
+  assert.equal(calls.length,12);
+  assert.equal(new Set(calls).size,12);
+  assert.deepEqual(Array.from(cards,c=>c.description), [
+    '0 likes','1 likes','0 likes','1 likes','','3 likes','4 likes','5 likes',
+    '6 likes','7 likes','8 likes','9 likes','10 likes','11 likes','','',
+  ]);
+  calls.length = 0;
+  await p.parseComics(list);
+  assert.deepEqual(calls,['2','12','13']);
+});
+
+test('Picacg legacy cache respects zero, expiry, explicit counts and like changes', async () => {
+  let now = 0, calls = 0;
+  const p = source('picacg','Picacg',{post: async () => ({status:200})},
+    {appVersion:'3.7.3',Date:{now:()=>now}});
+  p.isLogged = true;
+  p.buildHeaders = () => ({});
+  p.cardLikes = async () => calls++;
+  const card = {_id:'a',thumb:{}};
+  const load = async () => (await p.parseComics([card]))[0].description;
+  assert.equal(await load(),'0 likes');
+  assert.equal(await load(),'0 likes');
+  now += 300000;
+  assert.equal(await load(),'1 likes');
+  now += 300000;
+  assert.equal(await load(),'1 likes');
+  assert.equal((await p.parseComics([{...card,likesCount:0}]))[0].description,'0 likes');
+  await p.comic.likeComic('a',true);
+  assert.equal(await load(),'2 likes');
+  now += 1800000;
+  assert.equal(await load(),'3 likes');
 });
