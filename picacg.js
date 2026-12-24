@@ -3,9 +3,9 @@ class Picacg extends ComicSource {
 
     key = "picacg"
 
-    version = "1.0.11"
+    version = "1.0.12"
 
-    minAppVersion = "3.7.5"
+    minAppVersion = "1.0.0"
 
     url = "https://cdn.jsdelivr.net/gh/gallhall/venerav-configs@main/picacg.js"
 
@@ -128,12 +128,58 @@ class Picacg extends ComicSource {
         return JSON.parse(res.body).data.comic
     }
 
-    parseComics(comics) {
-        return comics.map(c => this.parseComic(c))
+    supportsCardLikes() {
+        const version = typeof appVersion === 'string' && /^(\d+)\.(\d+)\.(\d+)/.exec(appVersion)
+        if (!version) return false
+        const [, major, minor, patch] = version.map(Number)
+        return major > 3 || (major === 3 && (minor > 7 || (minor === 7 && patch >= 5)))
     }
 
-    parseComic(comic) {
-        const likes = this.likeCount(comic)
+    legacyLikes = new Map()
+
+    async parseComics(comics) {
+        if (this.supportsCardLikes() || !this.isLogged) {
+            return comics.map(c => this.parseComic(c))
+        }
+
+        // Older clients cannot update cards after the list has been returned.
+        const resolved = new Map()
+        const queue = new Set()
+        for (const c of comics) {
+            const id = c._id
+            if (!id || this.likeCount(c) != null) continue
+            const cached = this.legacyLikes.get(id)
+            if (cached && cached.expires > Date.now()) {
+                resolved.set(id, cached.likes)
+            } else if (queue.size < 12) {
+                queue.add(id)
+            }
+        }
+
+        const ids = queue.values()
+        const worker = async () => {
+            for (const id of ids) {
+                let likes
+                try {
+                    likes = await this.cardLikes(id)
+                } catch {
+                    // A failed detail request must not prevent the list from loading.
+                    continue
+                }
+                if (likes == null) continue
+                resolved.set(id, likes)
+                this.legacyLikes.delete(id)
+                if (this.legacyLikes.size >= 500) this.legacyLikes.delete(this.legacyLikes.keys().next().value)
+                const expires = Date.now() + (likes === 0 ? 5 : 30) * 60 * 1000
+                this.legacyLikes.set(id, {likes, expires})
+            }
+        }
+        await Promise.all(Array.from({length: Math.min(3, queue.size)}, worker))
+        return comics.map(c => this.parseComic(c, resolved.get(c._id)))
+    }
+
+    parseComic(comic, fallback) {
+        const likes = this.likeCount(comic) ?? fallback
         let tags = []
         tags.push(...(comic.tags ?? []))
         tags.push(...(comic.categories ?? []))
@@ -171,7 +217,7 @@ class Picacg extends ComicSource {
                     throw 'Invalid status code: ' + res.status
                 }
                 let data = JSON.parse(res.body)
-                let comics = this.parseComics(data.data.comics)
+                let comics = await this.parseComics(data.data.comics)
                 return {
                     comics: comics
                 }
@@ -199,7 +245,7 @@ class Picacg extends ComicSource {
                     throw 'Invalid status code: ' + res.status
                 }
                 let data = JSON.parse(res.body)
-                let comics = this.parseComics(data.data.comics.docs)
+                let comics = await this.parseComics(data.data.comics.docs)
                 return {
                     comics: comics
                 }
@@ -227,7 +273,7 @@ class Picacg extends ComicSource {
                     throw 'Invalid status code: ' + res.status
                 }
                 let data = JSON.parse(res.body)
-                let comics = this.parseComics(data.data.comics)
+                let comics = await this.parseComics(data.data.comics)
                 return {
                     comics: comics
                 }
@@ -255,7 +301,7 @@ class Picacg extends ComicSource {
                     throw 'Invalid status code: ' + res.status
                 }
                 let data = JSON.parse(res.body)
-                let comics = this.parseComics(data.data.comics)
+                let comics = await this.parseComics(data.data.comics)
                 return {
                     comics: comics
                 }
@@ -283,7 +329,7 @@ class Picacg extends ComicSource {
                     throw 'Invalid status code: ' + res.status
                 }
                 let data = JSON.parse(res.body)
-                let comics = this.parseComics(data.data.comics)
+                let comics = await this.parseComics(data.data.comics)
                 return {
                     comics: comics
                 }
@@ -367,7 +413,7 @@ class Picacg extends ComicSource {
                 throw 'Invalid status code: ' + res.status
             }
             let data = JSON.parse(res.body)
-            let comics = this.parseComics(data.data.comics.docs)
+            let comics = await this.parseComics(data.data.comics.docs)
             return {
                 comics: comics,
                 maxPage: data.data.comics.pages
@@ -406,7 +452,7 @@ class Picacg extends ComicSource {
                     throw 'Invalid status code: ' + res.status
                 }
                 let data = JSON.parse(res.body)
-                let comics = this.parseComics(data.data.comics)
+                let comics = await this.parseComics(data.data.comics)
                 return {
                     comics: comics,
                     maxPage: 1
@@ -441,7 +487,7 @@ class Picacg extends ComicSource {
                 throw 'Invalid status code: ' + res.status
             }
             let data = JSON.parse(res.body)
-            let comics = this.parseComics(data.data.comics.docs)
+            let comics = await this.parseComics(data.data.comics.docs)
             return {
                 comics: comics,
                 maxPage: data.data.comics.pages
@@ -492,7 +538,7 @@ class Picacg extends ComicSource {
                 throw 'Invalid status code: ' + res.status
             }
             let data = JSON.parse(res.body)
-            let comics = this.parseComics(data.data.comics.docs)
+            let comics = await this.parseComics(data.data.comics.docs)
             return {
                 comics: comics,
                 maxPage: data.data.comics.pages
@@ -623,6 +669,7 @@ class Picacg extends ComicSource {
             if (res.status !== 200) {
                 throw 'Invalid status code: ' + res.status
             }
+            this.legacyLikes.delete(id)
             return 'ok'
         },
         onImageLoad: async (url, comicId, epId) => {

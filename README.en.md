@@ -78,7 +78,7 @@ Use the regular sign-in for your primary reading and commenting account. Enter a
 <details>
 <summary>Why do PicACG chart counts appear later?</summary>
 
-PicACG 1.0.11 requires Venera-V 3.7.5 or later. Regular lists display reported counts including zero. When charts lack reliable counts, visible cards request details after scrolling stops. `…` means pending and `—` means unavailable. Check your session and connection if many counts stay unavailable.
+PicACG 1.0.12 displays reported counts, including zero. Venera-V 3.7.5 and later show the list first and fetch missing counts for visible cards after scrolling stops. `…` means pending and `—` means unavailable. Older versions look up at most 12 missing counts per page before showing the list. Loading may take longer and unresolved counts stay blank.
 
 </details>
 
