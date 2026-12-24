@@ -495,3 +495,69 @@ test('Picacg legacy cache respects zero, expiry, explicit counts and like change
   now += 1800000;
   assert.equal(await load(),'3 likes');
 });
+
+function rankingSource(appVersion, size = 40) {
+  const requests = [], details = [];
+  const p = source('picacg', 'Picacg', {
+    get: async url => {
+      requests.push(url);
+      const generation = requests.length;
+      const comics = Array.from({length:size}, (_, i) => ({
+        _id: generation + '-' + i, thumb:{}, totalLikes:999,
+      }));
+      return {status:200, body:JSON.stringify({data:{comics}})};
+    },
+  }, {appVersion});
+  p.isLogged = true;
+  p.buildHeaders = () => ({});
+  p.cardLikes = async id => { details.push(id); return Number(id.split('-')[1]); };
+  return {p, requests, details};
+}
+
+test('Picacg legacy charts look up only the requested 12, including a short last page', async () => {
+  for (const option of ['H24','D7','D30']) {
+    const {p, requests, details} = rankingSource('3.7.3');
+    const load = page => p.categoryComics.ranking.load(option, page);
+    for (const page of [1,2,3,4,5]) {
+      const {comics,maxPage} = await load(page);
+      assert.equal(maxPage,4);
+      assert.equal(comics.length,[12,12,12,4,0][page-1]);
+      assert.equal(details.length,Math.min(page*12,40));
+      for (const [i,card] of comics.entries()) {
+        const rank = (page-1)*12 + i;
+        assert.equal(card.id,'1-'+rank);
+        assert.equal(card.description,rank+' likes');
+      }
+    }
+    assert.equal(requests.length,1);
+    assert.ok(requests[0].endsWith('tt='+option+'&ct=VC'));
+    assert.equal((await load(1)).comics[0].id,'2-0');
+  }
+});
+
+test('Picacg exploration and category keep separate legacy rankings', async () => {
+  const {p,requests} = rankingSource('3.7.4',24);
+  const category = p.categoryComics.ranking.load;
+  const first = await category('H24',1);
+  assert.equal(first.maxPage,2);
+  for (const chart of p.explore.slice(2,5)) await chart.load(1);
+  assert.equal((await category('H24',2)).comics[0].id,'1-12');
+  for (const i of [2,3,4]) {
+    assert.equal((await p.explore[i].load(2)).comics[0].id,i+'-12');
+  }
+  assert.equal(requests.length,4);
+});
+
+test('Picacg 3.7.5 keeps full charts and defers every missing count', async () => {
+  const {p,details} = rankingSource('3.7.5');
+  const result = await p.categoryComics.ranking.load('H24',1);
+  assert.equal(result.maxPage,1);
+  assert.equal(result.comics.length,40);
+  for (const chart of p.explore.slice(2,5)) {
+    const page = await chart.load(1);
+    assert.equal(page.comics.length,40);
+    assert.equal(page.maxPage,undefined);
+  }
+  assert.equal(details.length,0);
+  assert.equal(await p.comic.loadLikes(result.comics[39].id),39);
+});
