@@ -3,7 +3,7 @@ class Picacg extends ComicSource {
 
     key = "picacg"
 
-    version = "1.0.12"
+    version = "1.0.13"
 
     minAppVersion = "1.0.0"
 
@@ -82,6 +82,7 @@ class Picacg extends ComicSource {
         },
 
         logout: () => {
+            this.rankingLists.clear()
             this.deleteData('token')
         },
 
@@ -135,6 +136,54 @@ class Picacg extends ComicSource {
         return major > 3 || (major === 3 && (minor > 7 || (minor === 7 && patch >= 5)))
     }
 
+    // Keep the ordering from page one even if the live ranking changes.
+    // Explore and category can be open at the same time.
+    rankingLists = new Map()
+    static legacyPageSize = 12
+
+    async fetchRanking(option) {
+        const route = 'comics/leaderboard?tt=' + option + '&ct=VC'
+        const request = () => Network.get(
+            this.loadSetting('base_url') + '/' + route,
+            this.buildHeaders('GET', route, this.loadData('token'))
+        )
+        let res = await request()
+        if (res.status === 401) {
+            await this.account.reLogin()
+            res = await request()
+        }
+        if (res.status !== 200) throw 'Invalid status code: ' + res.status
+        return JSON.parse(res.body).data.comics
+    }
+
+    async loadRanking(option, page = 1, entry) {
+        if (entry === 'explore' && !this.isLogged) throw 'Not logged in'
+        if (this.supportsCardLikes()) {
+            const comics = await this.parseComics(await this.fetchRanking(option))
+            return entry === 'explore' ? {comics} : {comics, maxPage: 1}
+        }
+
+        const key = entry + ':' + option
+        let list = this.rankingLists.get(key)
+        if (page === 1 || !list) {
+            list = this.fetchRanking(option)
+            this.rankingLists.set(key, list)
+        }
+        let items
+        try {
+            items = await list
+        } catch (error) {
+            if (this.rankingLists.get(key) === list) this.rankingLists.delete(key)
+            throw error
+        }
+        const size = Picacg.legacyPageSize
+        const start = (page - 1) * size
+        return {
+            comics: await this.parseComics(items.slice(start, start + size)),
+            maxPage: Math.max(1, Math.ceil(items.length / size)),
+        }
+    }
+
     legacyLikes = new Map()
 
     async parseComics(comics) {
@@ -151,7 +200,7 @@ class Picacg extends ComicSource {
             const cached = this.legacyLikes.get(id)
             if (cached && cached.expires > Date.now()) {
                 resolved.set(id, cached.likes)
-            } else if (queue.size < 12) {
+            } else if (queue.size < Picacg.legacyPageSize) {
                 queue.add(id)
             }
         }
@@ -251,90 +300,11 @@ class Picacg extends ComicSource {
                 }
             }
         },
-        {
-            title: "Picacg H24",
+        ...['H24', 'D7', 'D30'].map(option => ({
+            title: 'Picacg ' + option,
             type: "multiPageComicList",
-            load: async (page) => {
-                if (!this.isLogged) {
-                    throw 'Not logged in'
-                }
-                let res = await Network.get(
-                    `${this.loadSetting('base_url')}/comics/leaderboard?tt=H24&ct=VC`,
-                    this.buildHeaders('GET', 'comics/leaderboard?tt=H24&ct=VC', this.loadData('token'))
-                )
-                if (res.status === 401) {
-                    await this.account.reLogin()
-                    res = await Network.get(
-                        `${this.loadSetting('base_url')}/comics/leaderboard?tt=H24&ct=VC`,
-                        this.buildHeaders('GET', 'comics/leaderboard?tt=H24&ct=VC', this.loadData('token'))
-                    )
-                }
-                if (res.status !== 200) {
-                    throw 'Invalid status code: ' + res.status
-                }
-                let data = JSON.parse(res.body)
-                let comics = await this.parseComics(data.data.comics)
-                return {
-                    comics: comics
-                }
-            }
-        },
-        {
-            title: "Picacg D7",
-            type: "multiPageComicList",
-            load: async (page) => {
-                if (!this.isLogged) {
-                    throw 'Not logged in'
-                }
-                let res = await Network.get(
-                    `${this.loadSetting('base_url')}/comics/leaderboard?tt=D7&ct=VC`,
-                    this.buildHeaders('GET', 'comics/leaderboard?tt=D7&ct=VC', this.loadData('token'))
-                )
-                if (res.status === 401) {
-                    await this.account.reLogin()
-                    res = await Network.get(
-                        `${this.loadSetting('base_url')}/comics/leaderboard?tt=D7&ct=VC`,
-                        this.buildHeaders('GET', 'comics/leaderboard?tt=D7&ct=VC', this.loadData('token'))
-                    )
-                }
-                if (res.status !== 200) {
-                    throw 'Invalid status code: ' + res.status
-                }
-                let data = JSON.parse(res.body)
-                let comics = await this.parseComics(data.data.comics)
-                return {
-                    comics: comics
-                }
-            }
-        },
-        {
-            title: "Picacg D30",
-            type: "multiPageComicList",
-            load: async (page) => {
-                if (!this.isLogged) {
-                    throw 'Not logged in'
-                }
-                let res = await Network.get(
-                    `${this.loadSetting('base_url')}/comics/leaderboard?tt=D30&ct=VC`,
-                    this.buildHeaders('GET', 'comics/leaderboard?tt=D30&ct=VC', this.loadData('token'))
-                )
-                if (res.status === 401) {
-                    await this.account.reLogin()
-                    res = await Network.get(
-                        `${this.loadSetting('base_url')}/comics/leaderboard?tt=D30&ct=VC`,
-                        this.buildHeaders('GET', 'comics/leaderboard?tt=D30&ct=VC', this.loadData('token'))
-                    )
-                }
-                if (res.status !== 200) {
-                    throw 'Invalid status code: ' + res.status
-                }
-                let data = JSON.parse(res.body)
-                let comics = await this.parseComics(data.data.comics)
-                return {
-                    comics: comics
-                }
-            }
-        }
+            load: page => this.loadRanking(option, page, 'explore'),
+        }))
     ]
 
     /// 分类页面
@@ -436,28 +406,7 @@ class Picacg extends ComicSource {
                 "D7-Week",
                 "D30-Month",
             ],
-            load: async (option, page) => {
-                let res = await Network.get(
-                    `${this.loadSetting('base_url')}/comics/leaderboard?tt=${option}&ct=VC`,
-                    this.buildHeaders('GET', `comics/leaderboard?tt=${option}&ct=VC`, this.loadData('token'))
-                )
-                if(res.status === 401) {
-                    await this.account.reLogin()
-                    res = await Network.get(
-                        `${this.loadSetting('base_url')}/comics/leaderboard?tt=${option}&ct=VC`,
-                        this.buildHeaders('GET', `comics/leaderboard?tt=${option}&ct=VC`, this.loadData('token'))
-                    )
-                }
-                if (res.status !== 200) {
-                    throw 'Invalid status code: ' + res.status
-                }
-                let data = JSON.parse(res.body)
-                let comics = await this.parseComics(data.data.comics)
-                return {
-                    comics: comics,
-                    maxPage: 1
-                }
-            }
+            load: (option, page) => this.loadRanking(option, page, 'category'),
         }
     }
 
